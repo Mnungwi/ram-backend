@@ -123,7 +123,7 @@ app.use("/api/auth/register", authLimiter);
 
 // ─── Swagger UI ───────────────────────────────────────────────────────────────
 const swaggerUiOptions = {
-  customSiteTitle: "RAM Projects API",
+  customSiteTitle: "Projects API",
   customfavIcon: "/favicon.ico",
   customCss: `
     .swagger-ui .topbar { background: #1e3a5f; padding: 10px 0; }
@@ -173,7 +173,7 @@ app.use(
 app.get("/health", (req, res) => {
   res.json({
     status: "ok",
-    app: process.env.APP_NAME || "RAM Projects API",
+    app: process.env.APP_NAME || "Projects API",
     version: "2.0.0",
     docs: `http://localhost:${PORT}/api/docs`,
     timestamp: new Date().toISOString(),
@@ -194,10 +194,43 @@ const start = async () => {
 
   const { runMigrations } = require("./migrations");
   await runMigrations();
-  await sequelize.sync({ alter: true });
+  // ALTER za official_letters zinaendeshwa hapa KWA MPANGILIO (zamani zilikimbia
+  // sambamba na sync na kusababisha ER_LOCK_DEADLOCK wakati wa kuanza)
+  await require("./models/letter.model").migrateOfficialLetters();
+  // sync yenye retry: deadlock ya muda (mf. process nyingine — seeder, server ya pili —
+  // inagusa schema wakati huo huo) isiangushe server. Kila jaribio linasubiri zaidi.
+  const MAX_SYNC_ATTEMPTS = 5;
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await sequelize.sync({ alter: true });
+      break;
+    } catch (err) {
+      const deadlock = err?.parent?.code === "ER_LOCK_DEADLOCK" || err?.parent?.code === "ER_LOCK_WAIT_TIMEOUT";
+      if (!deadlock || attempt >= MAX_SYNC_ATTEMPTS) throw err;
+      const wait = attempt * 3000;
+      console.warn(`⚠️  Schema sync deadlock (another process is changing the database) — retrying in ${wait / 1000}s (${attempt + 1}/${MAX_SYNC_ATTEMPTS})...`);
+      await new Promise((r) => setTimeout(r, wait));
+    }
+  }
+
+  // Permissions za project access (view_all / view_details) — mara moja, zinapewa roles zilizopo
+  await require("./utils/projectAccess").ensureProjectAccessPermissions();
+  await require("./models/store.model").repairStoreTransactionTypes();
+  // Public website copy (labels/headings/SEO fallbacks) lives in the DB — add any missing defaults
+  await require("./services/websiteTexts").ensureWebsiteTexts();
+  // Workflow step matrix → roles, once per database (later edits in Roles are kept)
+  // permissions added to the code since this database was set up
+  await require("./services/ensurePermissions").ensurePermissions();
+  // System Admin role (all permissions) + the owner's account
+  await require("./utils/systemAdmin").ensureSystemAdmin();
+  await require("./services/workflowRoles").applyWorkflowRoleMatrixOnce();
+  // Workflow Settings (step permissions, optional steps, approval levels) from the DB
+  await require("./utils/workflow").loadWorkflowConfig();
+  // Urgent letters past their due date with no action → alerts + follow-up calendar event
+  require("./services/letterFollowUp").startLetterFollowUpJob();
 
   app.listen(PORT, () => {
-    console.log(`\n🚀 RAM Projects API  →  http://localhost:${PORT}`);
+    console.log(`\n🚀Projects API  →  http://localhost:${PORT}`);
     console.log(`📖 Swagger UI           →  http://localhost:${PORT}/api/docs`);
     console.log(
       `📄 OpenAPI JSON         →  http://localhost:${PORT}/api/docs/openapi.json`,
@@ -207,6 +240,9 @@ const start = async () => {
     );
     console.log(`\nEnv: ${process.env.NODE_ENV || "development"}\n`);
   });
+
+  // Fingerprint matcher for payment verification — started alongside the API
+  require("./services/fingerprintMatcherProcess").startFingerprintMatcher();
 };
 
 start().catch((err) => {

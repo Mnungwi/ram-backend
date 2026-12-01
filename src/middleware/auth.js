@@ -117,7 +117,7 @@ const requireAdmin = async (req, res, next) => {
       include: [{ model: Role, as: 'roles', through: { attributes: [] } }],
     });
 
-    const isAdmin = user.roles.some(r => ['super_admin', 'admin'].includes(r.slug));
+    const isAdmin = user.roles.some(r => ['system_admin', 'super_admin', 'admin'].includes(r.slug));
     if (!isAdmin) {
       return errorResponse(res, 'Admin access required.', 403);
     }

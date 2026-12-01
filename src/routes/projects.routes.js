@@ -1,4 +1,5 @@
 const express = require("express");
+const { workflowGuard, relevanceGuard } = require("../utils/workflow");
 const projectCtrl = require("../controllers/projectController");
 const projectSupplierCtrl = require("../controllers/projectSupplierController");
 const projectStakeholderCtrl = require("../controllers/projectStakeholderController");
@@ -35,8 +36,16 @@ const router = express.Router();
 router.use(authenticate);
 
 // ── Projects CRUD ─────────────────────────────────────────
-router.get("/", authorize(P.PROJECT_VIEW), projectCtrl.listProjects);
+router.get("/", require("../utils/projectAccess").canListProjects, projectCtrl.listProjects);
 router.post("/", authorize(P.PROJECT_CREATE), projectCtrl.createProject);
+// Muhtasari wa mradi (Overview): taarifa zote muhimu kwa mtazamo mmoja
+router.get("/:projectId/summary", authorize(P.PROJECT_VIEW), require("../controllers/projectSummaryController").getSummary);
+
+// ── Copy plan (activities + budget lines, material budget) from another project ──
+const copyCtrl = require("../controllers/projectCopyController");
+router.get("/:projectId/copy/sources", authorize(P.PROJECT_VIEW), copyCtrl.listSources);
+router.get("/:projectId/copy/from/:sourceId", authorize(P.PROJECT_VIEW), copyCtrl.preview);
+router.post("/:projectId/copy/from/:sourceId", authorize(P.PROJECT_VIEW), copyCtrl.copy);
 router.get("/:projectId", authorize(P.PROJECT_VIEW), projectCtrl.getProject);
 router.put(
   "/:projectId",
@@ -235,8 +244,9 @@ router.post(
 // ── Team ──────────────────────────────────────────────────
 router.get("/:projectId/team", authorize(P.PROJECT_VIEW), async (req, res) => {
   try {
+    const hiddenIds = await require("../utils/systemAdmin").hiddenUserIds(req.userId);
     const team = await TeamMember.findAll({
-      where: { projectId: req.params.projectId },
+      where: { projectId: req.params.projectId, ...(hiddenIds.length ? { userId: { [require("sequelize").Op.notIn]: hiddenIds } } : {}) },
       include: [
         {
           model: User,
@@ -503,47 +513,48 @@ router.get(
 );
 router.put(
   "/:projectId/requisitions/:reqId",
-  authorize(P.REQUISITION_UPDATE),
+  workflowGuard("requisition", "edit"),
   requisitionCtrl.updateRequisition,
 );
 router.delete(
   "/:projectId/requisitions/:reqId",
-  authorize(P.REQUISITION_DELETE),
+  workflowGuard("requisition", "delete"),
   requisitionCtrl.deleteRequisition,
 );
 router.post(
   "/:projectId/requisitions/:reqId/submit",
-  authorize(P.REQUISITION_SUBMIT),
+  workflowGuard("requisition", "submit"),
   requisitionCtrl.submitRequisition,
 );
 router.post(
   "/:projectId/requisitions/:reqId/review",
-  authorize(P.REQUISITION_REVIEW),
+  workflowGuard("requisition", "review"),
   requisitionCtrl.reviewRequisition,
 );
 router.post(
   "/:projectId/requisitions/:reqId/approve",
-  authorize(P.REQUISITION_APPROVE),
+  workflowGuard("requisition", "approve"),
   requisitionCtrl.approveRequisition,
 );
 router.post(
   "/:projectId/requisitions/:reqId/issue",
-  authorize(P.REQUISITION_ISSUE),
+  workflowGuard("requisition", "issue"),
   requisitionCtrl.issueRequisition,
 );
 router.post(
   "/:projectId/requisitions/:reqId/reject",
-  authorize(P.REQUISITION_REJECT),
+  workflowGuard("requisition", "reject"),
   requisitionCtrl.rejectRequisition,
 );
 router.post(
   "/:projectId/requisitions/:reqId/cancel",
-  authorize(P.REQUISITION_UPDATE),
+  workflowGuard("requisition", "cancel"),
   requisitionCtrl.cancelRequisition,
 );
 router.post(
   "/:projectId/requisitions/:reqId/comments",
   authorize(P.REQUISITION_VIEW),
+  relevanceGuard("requisition", "comment"),
   requisitionCtrl.addComment,
 );
 
@@ -552,48 +563,55 @@ router.get("/:projectId/lpos", authorize(P.LPO_VIEW), lpoCtrl.listLPOs);
 router.post("/:projectId/lpos", authorize(P.LPO_CREATE), lpoCtrl.createLPO);
 router.post(
   "/:projectId/lpos/from-requisition/:reqId",
-  authorize(P.LPO_CREATE),
+  workflowGuard("requisition", "createLpo"),
   lpoCtrl.createFromRequisition,
 );
 router.get("/:projectId/lpos/:lpoId", authorize(P.LPO_VIEW), lpoCtrl.getLPO);
 router.put(
   "/:projectId/lpos/:lpoId",
-  authorize(P.LPO_UPDATE),
+  workflowGuard("lpo", "edit"),
   lpoCtrl.updateLPO,
 );
 router.delete(
   "/:projectId/lpos/:lpoId",
-  authorize(P.LPO_DELETE),
+  workflowGuard("lpo", "delete"),
   lpoCtrl.deleteLPO,
 );
 router.post(
   "/:projectId/lpos/:lpoId/submit",
-  authorize(P.LPO_CREATE),
+  workflowGuard("lpo", "submit"),
   lpoCtrl.submitLPO,
 );
 router.post(
   "/:projectId/lpos/:lpoId/approve",
-  authorize(P.LPO_APPROVE),
+  workflowGuard("lpo", "approve"),
   lpoCtrl.approveLPO,
 );
 router.post(
   "/:projectId/lpos/:lpoId/send",
-  authorize(P.LPO_APPROVE),
+  workflowGuard("lpo", "send"),
   lpoCtrl.sendLPO,
+);
+// Supplier prices: entered when sending, editable afterwards
+router.put(
+  "/:projectId/lpos/:lpoId/prices",
+  workflowGuard("lpo", "prices"),
+  lpoCtrl.updatePrices,
 );
 router.post(
   "/:projectId/lpos/:lpoId/receive",
-  authorize(P.LPO_RECEIVE),
+  workflowGuard("lpo", "receive"),
   lpoCtrl.receiveLPO,
 );
 router.post(
   "/:projectId/lpos/:lpoId/cancel",
-  authorize(P.LPO_UPDATE),
+  workflowGuard("lpo", "cancel"),
   lpoCtrl.cancelLPO,
 );
 router.post(
   "/:projectId/lpos/:lpoId/comments",
   authorize(P.LPO_VIEW),
+  relevanceGuard("lpo", "comment"),
   lpoCtrl.addComment,
 );
 

@@ -37,8 +37,15 @@ exports.deleteType = async (req, res, next) => {
   try {
     const type = await StakeholderType.findByPk(req.params.typeId);
     if (!type) return errorResponse(res, 'Stakeholder type not found', 404);
-    // Soft delete
-    await type.update({ isActive: false });
-    return successResponse(res, null, 'Stakeholder type deactivated');
+    // still used by a stakeholder or a project assignment → deactivate; else delete
+    const [[u]] = await StakeholderType.sequelize.query(
+      'SELECT (SELECT COUNT(*) FROM stakeholders WHERE stakeholderTypeId = :id) + (SELECT COUNT(*) FROM project_stakeholders WHERE stakeholderTypeId = :id) AS n',
+      { replacements: { id: type.id } });
+    if (Number(u?.n) > 0) {
+      await type.update({ isActive: false });
+      return successResponse(res, { deleted: false, deactivated: true }, `"${type.name}" is still in use — deactivated instead of deleted.`);
+    }
+    await type.destroy();
+    return successResponse(res, { deleted: true }, `"${type.name}" deleted`);
   } catch (err) { next(err); }
 };

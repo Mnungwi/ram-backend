@@ -88,6 +88,9 @@ async function buildStorekeeperSummary(projectId, storekeeperUserId, query) {
 
   const { materials, labour } = splitByLabour(expenses);
 
+  // Ruhusa za matumizi (maombi yaliyoidhinishwa vs matumizi) — kwa kipindi chote
+  const authorization = await require("./siteFundRequestController").authorizationFor(projectId, storekeeperUserId);
+
   return {
     received: +received.toFixed(2),
     spent: +spent.toFixed(2),
@@ -97,6 +100,7 @@ async function buildStorekeeperSummary(projectId, storekeeperUserId, query) {
     expenses,
     materials: summarizeExpenses(materials),
     labour: summarizeExpenses(labour),
+    authorization,
   };
 }
 
@@ -252,17 +256,28 @@ exports.getSummaryReport = async (req, res, next) => {
 
     const dateWhere = dateRangeWhere(req.query);
 
-    const [disbursements, expenses, payments] = await Promise.all([
-      SiteFundDisbursement.findAll({
-        where: { projectId, ...dateWhere },
-        include: [
-          { model: User, as: "storekeeper", attributes: STOREKEEPER_ATTRS },
-          { model: User, as: "disbursedBy", attributes: STOREKEEPER_ATTRS },
-        ],
-        order: [["date", "ASC"]],
-      }),
+    const disbursements = await SiteFundDisbursement.findAll({
+      where: { projectId, ...dateWhere },
+      include: [
+        { model: User, as: "storekeeper", attributes: STOREKEEPER_ATTRS },
+        { model: User, as: "disbursedBy", attributes: STOREKEEPER_ATTRS },
+      ],
+      order: [["date", "ASC"]],
+    });
+
+    // Site fund inahusu storekeepers pekee: expenses/payments zilizorekodiwa NA
+    // storekeepers wa project hii (sheria ileile ya buildStorekeeperSummary).
+    // Kabla ilichukua expenses na malipo YOTE ya project (ya Finance pia), hivyo
+    // ripoti ilikuwa na data isiyohusiana na site fund.
+    const assignments = await ProjectStorekeeper.findAll({ where: { projectId }, attributes: ["userId"] });
+    const storekeeperIds = [
+      ...new Set([...assignments.map((a) => a.userId), ...disbursements.map((d) => d.storekeeperUserId)].filter(Boolean)),
+    ];
+    const byStorekeeper = { createdById: { [Op.in]: storekeeperIds.length ? storekeeperIds : ["-"] } };
+
+    const [expenses, payments] = await Promise.all([
       Expense.findAll({
-        where: { projectId, ...dateWhere },
+        where: { projectId, ...byStorekeeper, ...dateWhere },
         include: [
           { model: ExpenseCategory, as: "category", attributes: ["id", "name"] },
           { model: User, as: "createdBy", attributes: STOREKEEPER_ATTRS },
@@ -270,21 +285,29 @@ exports.getSummaryReport = async (req, res, next) => {
         order: [["date", "ASC"]],
       }),
       Payment.findAll({
-        where: { projectId, ...dateWhere },
+        where: { projectId, ...byStorekeeper, ...dateWhere },
         include: [{ model: Technician, as: "paidTo", attributes: ["id", "name", "phone"] }],
         order: [["date", "ASC"]],
       }),
     ]);
 
     const receivedTotal = disbursements.reduce((s, d) => s + parseFloat(d.amount), 0);
+    // Kwa kila storekeeper: alichopokea, alichotumia (expenses zake) na salio
+    const spentBy = expenses.reduce((acc, e) => {
+      acc[e.createdById] = (acc[e.createdById] || 0) + parseFloat(e.amount);
+      return acc;
+    }, {});
     const receivedByStorekeeper = Object.values(
       disbursements.reduce((acc, d) => {
         const key = d.storekeeperUserId;
-        if (!acc[key]) acc[key] = { storekeeper: d.storekeeper, amount: 0 };
+        if (!acc[key]) acc[key] = { storekeeperUserId: key, storekeeper: d.storekeeper, amount: 0 };
         acc[key].amount += parseFloat(d.amount);
         return acc;
       }, {}),
-    ).map((r) => ({ ...r, amount: +r.amount.toFixed(2) }));
+    ).map((r) => {
+      const spent = spentBy[r.storekeeperUserId] || 0;
+      return { ...r, amount: +r.amount.toFixed(2), spent: +spent.toFixed(2), balance: +(r.amount - spent).toFixed(2) };
+    });
 
     const { materials, labour } = splitByLabour(expenses);
     const paymentsTotal = payments.reduce((s, p) => s + parseFloat(p.amount), 0);

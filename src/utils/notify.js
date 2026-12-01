@@ -17,7 +17,7 @@ const { resolveUserPermissions } = require("./permissionResolver");
 async function createNotification(payload = {}) {
   try {
     if (!payload.userId || !payload.title) return null;
-    return await Notification.create({
+    const n = await Notification.create({
       userId: payload.userId,
       type: payload.type || "info",
       title: payload.title,
@@ -27,10 +27,28 @@ async function createNotification(payload = {}) {
       entityId: payload.entityId || null,
       createdById: payload.createdById || null,
     });
+    // the same notice by SMS, when that kind of SMS is switched on
+    // (Administration → SMS Settings) and the user has a phone number
+    if (payload.sms !== false) smsForNotification(payload).catch(() => {});
+    return n;
   } catch (err) {
     console.error("notify.js: createNotification failed —", err.message);
     return null;
   }
+}
+
+async function smsForNotification(payload) {
+  const { sendSms, smsEnabled, categoryForNotification } = require("./sms");
+  const category = payload.smsCategory || categoryForNotification(payload.type || "");
+  if (!(await smsEnabled(category))) return;
+  const user = await User.findByPk(payload.userId, { attributes: ["id", "phone", "isActive"] });
+  if (!user?.phone || user.isActive === false) return;
+  const { getBrandName } = require("./branding");
+  const brand = await getBrandName().catch(() => "");
+  const base = (process.env.APP_URL || "").replace(/\/$/, "");
+  const link = payload.link && base ? ` ${base}${payload.link}` : "";
+  const text = [brand && `${brand}:`, payload.title + (/[.!?]$/.test(payload.title) ? "" : "."), payload.message || ""].filter(Boolean).join(" ");
+  await sendSms(user.phone, text.slice(0, 380) + link, { category, userId: user.id });
 }
 
 async function notifyUsersWithPermission(permissionName, payload = {}, opts = {}) {

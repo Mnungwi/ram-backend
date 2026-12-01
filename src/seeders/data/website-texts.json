@@ -1,0 +1,1292 @@
+[
+ {
+  "key": "about.banner_sub",
+  "en": "Building trust, delivering quality, and maintaining excellence in construction.",
+  "sw": "Kujenga imani, kutoa ubora, na kudumisha ufanisi katika sekta ya ujenzi."
+ },
+ {
+  "key": "about.banner_title",
+  "en": "About Our Company",
+  "sw": "Kuhusu Kampuni Yetu"
+ },
+ {
+  "key": "about.board_sub",
+  "en": "Leadership",
+  "sw": "Uongozi"
+ },
+ {
+  "key": "about.board_title",
+  "en": "Our Board Directors",
+  "sw": "Bodi ya Wakurugenzi"
+ },
+ {
+  "key": "about.leadership_msg",
+  "en": "Leadership Message",
+  "sw": "Ujumbe wa Uongozi"
+ },
+ {
+  "key": "about.md_role",
+  "en": "Managing Director",
+  "sw": "Mkurugenzi Mtendaji"
+ },
+ {
+  "key": "about.md_title",
+  "en": "Message from the Managing Director",
+  "sw": "Ujumbe kutoka kwa Mkurugenzi Mtendaji"
+ },
+ {
+  "key": "about.mgmt_sub",
+  "en": "Our People",
+  "sw": "Watu Wetu"
+ },
+ {
+  "key": "about.mgmt_title",
+  "en": "Key Management Team",
+  "sw": "Timu ya Usimamizi"
+ },
+ {
+  "key": "about.mission_title",
+  "en": "Our Mission",
+  "sw": "Dhima Yetu"
+ },
+ {
+  "key": "about.values_eyebrow",
+  "en": "What Drives Us",
+  "sw": "Kinachotuongoza"
+ },
+ {
+  "key": "about.values_title",
+  "en": "Our Core Values",
+  "sw": "Maadili Yetu Makuu"
+ },
+ {
+  "key": "about.vision_title",
+  "en": "Our Vision",
+  "sw": "Dira Yetu"
+ },
+ {
+  "key": "about.who_title",
+  "en": "Who We Are",
+  "sw": "Sisi ni Nani"
+ },
+ {
+  "key": "about.why_title",
+  "en": "Why choose us",
+  "sw": "Kwa nini utuchague"
+ },
+ {
+  "key": "careers.apply_now",
+  "en": "Apply Now",
+  "sw": "Omba Sasa"
+ },
+ {
+  "key": "careers.apply_sub",
+  "en": "Send us your details and CV — we will contact shortlisted candidates.",
+  "sw": "Tutumie taarifa zako na CV — tutawasiliana na waliochaguliwa."
+ },
+ {
+  "key": "careers.banner_sub",
+  "en": "Join our professional engineering team and build the future of East Africa.",
+  "sw": "Jiunge na timu yetu ya wahandisi wataalamu na ujenge mustakabali wa Afrika Mashariki."
+ },
+ {
+  "key": "careers.banner_title",
+  "en": "Careers Portal",
+  "sw": "Nafasi za Kazi"
+ },
+ {
+  "key": "careers.choose",
+  "en": "Choose position",
+  "sw": "Chagua nafasi"
+ },
+ {
+  "key": "careers.cv",
+  "en": "Upload CV (PDF)",
+  "sw": "Pakia CV (PDF)"
+ },
+ {
+  "key": "careers.cv_hint",
+  "en": "PDF · max 10 MB",
+  "sw": "PDF · hadi MB 10"
+ },
+ {
+  "key": "careers.department",
+  "en": "Department",
+  "sw": "Idara"
+ },
+ {
+  "key": "careers.drop",
+  "en": "Click or drag your CV here",
+  "sw": "Bofya au buruta CV yako hapa"
+ },
+ {
+  "key": "careers.err_fill",
+  "en": "Please fill all details and upload your CV.",
+  "sw": "Tafadhali jaza taarifa zote na upakie CV yako."
+ },
+ {
+  "key": "careers.err_pdf",
+  "en": "Please select a PDF file.",
+  "sw": "Tafadhali chagua faili la PDF."
+ },
+ {
+  "key": "careers.err_size",
+  "en": "The file is larger than 10 MB.",
+  "sw": "Faili ni kubwa kuliko MB 10."
+ },
+ {
+  "key": "careers.err_title",
+  "en": "Invalid file",
+  "sw": "Faili si sahihi"
+ },
+ {
+  "key": "careers.general",
+  "en": "General application",
+  "sw": "Maombi ya jumla"
+ },
+ {
+  "key": "careers.job_list",
+  "en": "Job Openings",
+  "sw": "Nafasi Zilizopo"
+ },
+ {
+  "key": "careers.no_jobs",
+  "en": "Currently there are no open vacancies. Check back later!",
+  "sw": "Kwa sasa hakuna nafasi wazi za kazi. Tafadhali angalia baadae!"
+ },
+ {
+  "key": "careers.ok",
+  "en": "Application submitted successfully!",
+  "sw": "Maombi yametumwa kwa mafanikio!"
+ },
+ {
+  "key": "careers.position",
+  "en": "Position",
+  "sw": "Nafasi"
+ },
+ {
+  "key": "careers.select_position",
+  "en": "Select Position",
+  "sw": "Chagua Nafasi"
+ },
+ {
+  "key": "common.all",
+  "en": "All",
+  "sw": "Zote"
+ },
+ {
+  "key": "common.back",
+  "en": "Back",
+  "sw": "Rudi"
+ },
+ {
+  "key": "common.back_to_top",
+  "en": "Back to top",
+  "sw": "Rudi juu"
+ },
+ {
+  "key": "common.breadcrumb",
+  "en": "Breadcrumb",
+  "sw": "Njia ya ukurasa"
+ },
+ {
+  "key": "common.call_us",
+  "en": "Call us anytime",
+  "sw": "Tupigie wakati wowote"
+ },
+ {
+  "key": "common.categories",
+  "en": "Categories",
+  "sw": "Makundi"
+ },
+ {
+  "key": "common.clear",
+  "en": "Clear",
+  "sw": "Futa"
+ },
+ {
+  "key": "common.close",
+  "en": "Close",
+  "sw": "Funga"
+ },
+ {
+  "key": "common.email",
+  "en": "Email:",
+  "sw": "Barua pepe:"
+ },
+ {
+  "key": "common.error",
+  "en": "Error",
+  "sw": "Hitilafu"
+ },
+ {
+  "key": "common.loading",
+  "en": "Loading…",
+  "sw": "Inapakia…"
+ },
+ {
+  "key": "common.menu",
+  "en": "Menu",
+  "sw": "Menyu"
+ },
+ {
+  "key": "common.need_help",
+  "en": "Need help?",
+  "sw": "Unahitaji msaada?"
+ },
+ {
+  "key": "common.next",
+  "en": "Next",
+  "sw": "Inayofuata"
+ },
+ {
+  "key": "common.phone",
+  "en": "Phone:",
+  "sw": "Simu:"
+ },
+ {
+  "key": "common.prev",
+  "en": "Previous",
+  "sw": "Iliyopita"
+ },
+ {
+  "key": "common.recent",
+  "en": "Recent posts",
+  "sw": "Machapisho mapya"
+ },
+ {
+  "key": "common.related",
+  "en": "You may also like",
+  "sw": "Unaweza pia kupenda"
+ },
+ {
+  "key": "common.remove",
+  "en": "Remove",
+  "sw": "Ondoa"
+ },
+ {
+  "key": "common.search",
+  "en": "Search…",
+  "sw": "Tafuta…"
+ },
+ {
+  "key": "common.share",
+  "en": "Share",
+  "sw": "Shiriki"
+ },
+ {
+  "key": "common.submitting",
+  "en": "Submitting...",
+  "sw": "Inatuma..."
+ },
+ {
+  "key": "common.success",
+  "en": "Success",
+  "sw": "Imefanikiwa"
+ },
+ {
+  "key": "common.warning",
+  "en": "Warning",
+  "sw": "Tahadhari"
+ },
+ {
+  "key": "contact.banner_sub",
+  "en": "Let's discuss your next engineering or infrastructure project.",
+  "sw": "Tufanye mazungumzo kuhusu mradi wako ujao wa kihandisi au miundombinu."
+ },
+ {
+  "key": "contact.banner_title",
+  "en": "Contact Us",
+  "sw": "Wasiliana Nasi"
+ },
+ {
+  "key": "contact.branch",
+  "en": "Branch Office",
+  "sw": "Ofisi ya Tawi"
+ },
+ {
+  "key": "contact.btn_send",
+  "en": "Send Message",
+  "sw": "Tuma Ujumbe"
+ },
+ {
+  "key": "contact.email",
+  "en": "Email Address",
+  "sw": "Barua Pepe"
+ },
+ {
+  "key": "contact.error",
+  "en": "Something went wrong. Please try again.",
+  "sw": "Hitilafu imetokea. Tafadhali jaribu tena."
+ },
+ {
+  "key": "contact.fix_fields",
+  "en": "Please correct the highlighted fields.",
+  "sw": "Tafadhali rekebisha sehemu zilizowekwa alama."
+ },
+ {
+  "key": "contact.follow_us",
+  "en": "Follow Us",
+  "sw": "Tufuate"
+ },
+ {
+  "key": "contact.heading",
+  "en": "Send Us a Message",
+  "sw": "Ndiyo, Tuandikie Ujumbe"
+ },
+ {
+  "key": "contact.hours",
+  "en": "Working Hours",
+  "sw": "Masaa ya Kazi"
+ },
+ {
+  "key": "contact.info_heading",
+  "en": "Contact Information",
+  "sw": "Maelezo ya Wasiliana Nasi"
+ },
+ {
+  "key": "contact.map",
+  "en": "Map",
+  "sw": "Ramani"
+ },
+ {
+  "key": "contact.message",
+  "en": "Message",
+  "sw": "Ujumbe"
+ },
+ {
+  "key": "contact.name",
+  "en": "Full Name",
+  "sw": "Jina Kamili"
+ },
+ {
+  "key": "contact.office",
+  "en": "Head Office",
+  "sw": "Ofisi Kuu"
+ },
+ {
+  "key": "contact.phone",
+  "en": "Phone Number",
+  "sw": "Namba ya Simu"
+ },
+ {
+  "key": "contact.sending",
+  "en": "Sending your message...",
+  "sw": "Tunatuma ujumbe wako..."
+ },
+ {
+  "key": "contact.sub",
+  "en": "Fill the form below and our team will get back to you within 24 hours.",
+  "sw": "Jaza fomu hapa chini na timu yetu itawasiliana nawe ndani ya saa 24."
+ },
+ {
+  "key": "contact.subject",
+  "en": "Subject",
+  "sw": "Mada"
+ },
+ {
+  "key": "contact.success",
+  "en": "Your message has been sent successfully!",
+  "sw": "Ujumbe wako umetumwa kwa mafanikio!"
+ },
+ {
+  "key": "footer.contact",
+  "en": "Contact Info",
+  "sw": "Maelezo ya Mawasiliano"
+ },
+ {
+  "key": "footer.cta_eyebrow",
+  "en": "Get a free quote",
+  "sw": "Pata makadirio bure"
+ },
+ {
+  "key": "footer.cta_title",
+  "en": "Envisioning your dream building? Let us handle the construction.",
+  "sw": "Unaota jengo lako la ndoto? Tuachie kazi ya ujenzi."
+ },
+ {
+  "key": "footer.office_contact",
+  "en": "Office Contact",
+  "sw": "Mawasiliano ya Ofisi"
+ },
+ {
+  "key": "footer.related_links",
+  "en": "Related Links",
+  "sw": "Viungo Vinavyohusiana"
+ },
+ {
+  "key": "footer.rights",
+  "en": "All Rights Reserved",
+  "sw": "Haki Zote Zimehifadhiwa"
+ },
+ {
+  "key": "footer.services",
+  "en": "Our Services",
+  "sw": "Huduma Zetu"
+ },
+ {
+  "key": "footer.useful_links",
+  "en": "Useful Links",
+  "sw": "Viungo Muhimu"
+ },
+ {
+  "key": "gallery.all",
+  "en": "All Photos",
+  "sw": "Picha Zote"
+ },
+ {
+  "key": "gallery.all_projects",
+  "en": "All projects",
+  "sw": "Miradi yote"
+ },
+ {
+  "key": "gallery.banner_sub",
+  "en": "Visual showcase of our engineering projects, machinery and team in action.",
+  "sw": "Muonekano wa miradi yetu ya kihandisi, mashine na timu yetu kazini."
+ },
+ {
+  "key": "gallery.banner_title",
+  "en": "Photo Gallery",
+  "sw": "Picha Zetu"
+ },
+ {
+  "key": "gallery.drone",
+  "en": "Drone footage",
+  "sw": "Picha za droni"
+ },
+ {
+  "key": "gallery.items",
+  "en": "photos",
+  "sw": "picha"
+ },
+ {
+  "key": "gallery.load_more",
+  "en": "Load more",
+  "sw": "Pakia zaidi"
+ },
+ {
+  "key": "gallery.none",
+  "en": "No media in this category yet.",
+  "sw": "Hakuna picha katika kundi hili bado."
+ },
+ {
+  "key": "gallery.photo",
+  "en": "Photos",
+  "sw": "Picha"
+ },
+ {
+  "key": "gallery.title_a",
+  "en": "Our work",
+  "sw": "Kazi zetu"
+ },
+ {
+  "key": "gallery.title_b",
+  "en": "in pictures",
+  "sw": "kwa picha"
+ },
+ {
+  "key": "gallery.view",
+  "en": "View",
+  "sw": "Tazama"
+ },
+ {
+  "key": "gallery.view_albums",
+  "en": "Albums by project",
+  "sw": "Albamu kwa mradi"
+ },
+ {
+  "key": "gallery.view_grid",
+  "en": "Grid view",
+  "sw": "Mpangilio wa gridi"
+ },
+ {
+  "key": "header.call",
+  "en": "Call Us 24/7",
+  "sw": "Tupigie 24/7"
+ },
+ {
+  "key": "header.location",
+  "en": "Our Location",
+  "sw": "Mahali Tulipo"
+ },
+ {
+  "key": "home.about_eyebrow",
+  "en": "About Us",
+  "sw": "Kuhusu Sisi"
+ },
+ {
+  "key": "home.about_title_a",
+  "en": "Building the future with",
+  "sw": "Tunajenga mustakabali kwa"
+ },
+ {
+  "key": "home.about_title_b",
+  "en": "skill & integrity",
+  "sw": "ujuzi na uadilifu"
+ },
+ {
+  "key": "home.all_news",
+  "en": "All News",
+  "sw": "Habari Zote"
+ },
+ {
+  "key": "home.all_services",
+  "en": "All Services",
+  "sw": "Huduma Zote"
+ },
+ {
+  "key": "home.btn_careers",
+  "en": "Careers",
+  "sw": "Nafasi za Kazi"
+ },
+ {
+  "key": "home.btn_contact",
+  "en": "Contact Us",
+  "sw": "Wasiliana Nasi"
+ },
+ {
+  "key": "home.btn_more_about",
+  "en": "More About Us",
+  "sw": "Zaidi Kuhusu Sisi"
+ },
+ {
+  "key": "home.btn_portfolio",
+  "en": "View Portfolio",
+  "sw": "Tazama Miradi"
+ },
+ {
+  "key": "home.btn_quote",
+  "en": "Request a Quote",
+  "sw": "Omba Makadirio"
+ },
+ {
+  "key": "home.btn_services",
+  "en": "Explore Services",
+  "sw": "Angalia Huduma"
+ },
+ {
+  "key": "home.clients_count",
+  "en": "Trusted clients",
+  "sw": "Wateja wanaotuamini"
+ },
+ {
+  "key": "home.clients_cta",
+  "en": "Become our client",
+  "sw": "Kuwa mteja wetu"
+ },
+ {
+  "key": "home.clients_lead",
+  "en": "Government institutions and private companies trust us to deliver their projects on time and to the highest standard.",
+  "sw": "Taasisi za serikali na kampuni binafsi zinatuamini kukamilisha miradi yao kwa wakati na kwa ubora wa hali ya juu."
+ },
+ {
+  "key": "home.clients_subtitle",
+  "en": "Partnership",
+  "sw": "Ushirikiano"
+ },
+ {
+  "key": "home.clients_title",
+  "en": "Our Happy Clients",
+  "sw": "Wateja Wetu Wanaofurahi"
+ },
+ {
+  "key": "home.cta_btn",
+  "en": "START A PROJECT",
+  "sw": "ANZA MRADI SASA"
+ },
+ {
+  "key": "home.faq_lead",
+  "en": "Answers to the questions clients ask us most often.",
+  "sw": "Majibu ya maswali ambayo wateja huuliza mara nyingi."
+ },
+ {
+  "key": "home.faq_subtitle",
+  "en": "Common Questions",
+  "sw": "Maswali ya Kawaida"
+ },
+ {
+  "key": "home.faq_title",
+  "en": "Frequently Asked Questions",
+  "sw": "Maswali Yanayoulizwa Mara kwa Mara"
+ },
+ {
+  "key": "home.feat1_d",
+  "en": "Registered engineers and experienced technicians on every site.",
+  "sw": "Wahandisi waliosajiliwa na mafundi wenye uzoefu kila eneo la kazi."
+ },
+ {
+  "key": "home.feat1_t",
+  "en": "Skilled Workforce",
+  "sw": "Wataalamu Wenye Ujuzi"
+ },
+ {
+  "key": "home.feat2_d",
+  "en": "State-of-the-art plant and tools for fast, precise delivery.",
+  "sw": "Mitambo na zana za kisasa kwa kazi ya haraka na sahihi."
+ },
+ {
+  "key": "home.feat2_t",
+  "en": "Modern Equipment",
+  "sw": "Vifaa vya Kisasa"
+ },
+ {
+  "key": "home.feat3_d",
+  "en": "Strict QA/QC and HSE controls from groundwork to handover.",
+  "sw": "Udhibiti madhubuti wa QA/QC na HSE kuanzia msingi hadi makabidhiano."
+ },
+ {
+  "key": "home.feat3_t",
+  "en": "Quality & Safety",
+  "sw": "Ubora na Usalama"
+ },
+ {
+  "key": "home.featured_badge",
+  "en": "Featured",
+  "sw": "Maalum"
+ },
+ {
+  "key": "home.hero_eyebrow",
+  "en": "Providing personalized & high quality services",
+  "sw": "Huduma bora zinazokidhi mahitaji yako"
+ },
+ {
+  "key": "home.hero_title",
+  "en": "We build great projects",
+  "sw": "Tunajenga miradi mikubwa"
+ },
+ {
+  "key": "home.latest_badge",
+  "en": "Latest",
+  "sw": "Mpya"
+ },
+ {
+  "key": "home.latest_eyebrow",
+  "en": "Latest projects",
+  "sw": "Miradi ya karibuni"
+ },
+ {
+  "key": "home.latest_title_a",
+  "en": "Our most recent",
+  "sw": "Kazi zetu za"
+ },
+ {
+  "key": "home.latest_title_b",
+  "en": "works",
+  "sw": "hivi karibuni"
+ },
+ {
+  "key": "home.news_title",
+  "en": "Latest news & updates",
+  "sw": "Habari na taarifa mpya"
+ },
+ {
+  "key": "home.projects_title",
+  "en": "Our featured projects",
+  "sw": "Miradi yetu maalum"
+ },
+ {
+  "key": "home.services_title",
+  "en": "What we do best",
+  "sw": "Tunachofanya vizuri zaidi"
+ },
+ {
+  "key": "home.showcase_eyebrow",
+  "en": "Landmark works",
+  "sw": "Kazi kubwa"
+ },
+ {
+  "key": "home.showcase_title",
+  "en": "Projects that shape communities",
+  "sw": "Miradi inayobadilisha jamii"
+ },
+ {
+  "key": "home.slider_badge",
+  "en": "Engineering & Construction",
+  "sw": "Uhandisi na Ujenzi"
+ },
+ {
+  "key": "home.stats_engineers",
+  "en": "Registered Engineers",
+  "sw": "Wahandisi Waliosajiliwa"
+ },
+ {
+  "key": "home.stats_equipment",
+  "en": "Active Equipment",
+  "sw": "Vifaa vya Ujenzi"
+ },
+ {
+  "key": "home.stats_experience",
+  "en": "Years Experience",
+  "sw": "Miaka ya Uzoefu"
+ },
+ {
+  "key": "home.stats_projects",
+  "en": "Completed Projects",
+  "sw": "Miradi Iliyokamilika"
+ },
+ {
+  "key": "home.vm_eyebrow",
+  "en": "Our purpose",
+  "sw": "Lengo letu"
+ },
+ {
+  "key": "home.vm_title_a",
+  "en": "Driven by a clear",
+  "sw": "Tunaongozwa na"
+ },
+ {
+  "key": "home.vm_title_b",
+  "en": "vision & mission",
+  "sw": "dira na dhima"
+ },
+ {
+  "key": "lang.en",
+  "en": "English",
+  "sw": "English"
+ },
+ {
+  "key": "lang.sw",
+  "en": "Kiswahili",
+  "sw": "Kiswahili"
+ },
+ {
+  "key": "nav.about",
+  "en": "About Us",
+  "sw": "Kuhusu Sisi"
+ },
+ {
+  "key": "nav.careers",
+  "en": "Careers",
+  "sw": "Nafasi za Kazi"
+ },
+ {
+  "key": "nav.contact",
+  "en": "Contact",
+  "sw": "Wasiliana Nasi"
+ },
+ {
+  "key": "nav.gallery",
+  "en": "Gallery",
+  "sw": "Picha zetu"
+ },
+ {
+  "key": "nav.home",
+  "en": "Home",
+  "sw": "Nyumbani"
+ },
+ {
+  "key": "nav.inquire",
+  "en": "Inquire Now",
+  "sw": "Uliza Sasa"
+ },
+ {
+  "key": "nav.news",
+  "en": "News",
+  "sw": "Habari"
+ },
+ {
+  "key": "nav.projects",
+  "en": "Projects",
+  "sw": "Miradi"
+ },
+ {
+  "key": "nav.services",
+  "en": "Services",
+  "sw": "Huduma"
+ },
+ {
+  "key": "nav.whatsapp",
+  "en": "Contact us on WhatsApp",
+  "sw": "Wasiliana nasi WhatsApp"
+ },
+ {
+  "key": "news.all_topics",
+  "en": "All Topics",
+  "sw": "Mada Zote"
+ },
+ {
+  "key": "news.back",
+  "en": "Back to News",
+  "sw": "Rudi kwenye Habari"
+ },
+ {
+  "key": "news.banner_sub",
+  "en": "Latest updates, project launches, and official company announcements.",
+  "sw": "Taarifa za hivi karibuni, uzinduzi wa miradi, na matangazo rasmi ya kampuni."
+ },
+ {
+  "key": "news.banner_title",
+  "en": "News & Articles",
+  "sw": "Habari & Makala"
+ },
+ {
+  "key": "news.none",
+  "en": "No articles found.",
+  "sw": "Hakuna makala zilizopatikana."
+ },
+ {
+  "key": "news.published",
+  "en": "Published:",
+  "sw": "Imechapishwa:"
+ },
+ {
+  "key": "news.read_more",
+  "en": "Read More",
+  "sw": "Soma Zaidi"
+ },
+ {
+  "key": "news.topics",
+  "en": "Topic Categories",
+  "sw": "Makundi ya Mada"
+ },
+ {
+  "key": "projectDetail.approach_delivery_default",
+  "en": "Our project management team coordinates procurement, site works, and stakeholder sign-off to keep delivery on schedule and within budget.",
+  "sw": "Timu yetu ya usimamizi wa mradi inaratibu ununuzi, kazi za eneo la mradi, na idhini ya wadau ili kuhakikisha utoaji unakamilika kwa wakati na ndani ya bajeti."
+ },
+ {
+  "key": "projectDetail.approach_quality_default",
+  "en": "Every project follows our standard engineering controls — certified materials, structural QA/QC checkpoints, and on-site HSE supervision throughout the build.",
+  "sw": "Kila mradi unafuata udhibiti wetu wa kawaida wa kihandisi — vifaa vilivyoidhinishwa, ukaguzi wa ubora wa muundo (QA/QC), na usimamizi wa afya na usalama (HSE) eneo la ujenzi wakati wote."
+ },
+ {
+  "key": "projectDetail.approach_title",
+  "en": "Our Engineering Approach",
+  "sw": "Mbinu Yetu ya Kihandisi"
+ },
+ {
+  "key": "projectDetail.badge",
+  "en": "Project Showcase",
+  "sw": "Onyesho la Mradi"
+ },
+ {
+  "key": "projectDetail.client",
+  "en": "Client",
+  "sw": "Mteja"
+ },
+ {
+  "key": "projectDetail.consult_btn",
+  "en": "Consult Our Engineers",
+  "sw": "Wasiliana na Wahandisi Wetu"
+ },
+ {
+  "key": "projectDetail.contract_metadata",
+  "en": "Contract Metadata",
+  "sw": "Taarifa za Mkataba"
+ },
+ {
+  "key": "projectDetail.contract_valuation",
+  "en": "Contract Valuation",
+  "sw": "Thamani ya Mkataba"
+ },
+ {
+  "key": "projectDetail.current_status",
+  "en": "Current Status",
+  "sw": "Hali ya Sasa"
+ },
+ {
+  "key": "projectDetail.default_location",
+  "en": "East Africa",
+  "sw": "Afrika Mashariki"
+ },
+ {
+  "key": "projectDetail.delivery",
+  "en": "Delivery:",
+  "sw": "Utoaji:"
+ },
+ {
+  "key": "projectDetail.duration",
+  "en": "Duration",
+  "sw": "Muda"
+ },
+ {
+  "key": "projectDetail.gallery_title",
+  "en": "Project Gallery & Library",
+  "sw": "Picha na Maktaba ya Mradi"
+ },
+ {
+  "key": "projectDetail.month_plural",
+  "en": "Calendar Months",
+  "sw": "Miezi ya Kalenda"
+ },
+ {
+  "key": "projectDetail.month_singular",
+  "en": "Calendar Month",
+  "sw": "Mwezi wa Kalenda"
+ },
+ {
+  "key": "projectDetail.no_photos",
+  "en": "No photos have been uploaded for this project yet.",
+  "sw": "Hakuna picha zilizopakiwa kwa mradi huu bado."
+ },
+ {
+  "key": "projectDetail.overview",
+  "en": "Project Overview",
+  "sw": "Muhtasari wa Mradi"
+ },
+ {
+  "key": "projectDetail.partner_text",
+  "en": "Leverage our certified engineering equipment and resources on your next project bid.",
+  "sw": "Tumia vifaa vyetu vya kihandisi vilivyoidhinishwa na rasilimali kwenye zabuni yako ijayo ya mradi."
+ },
+ {
+  "key": "projectDetail.partner_title",
+  "en": "Partner with Us",
+  "sw": "Shirikiana Nasi"
+ },
+ {
+  "key": "projectDetail.quality_safety",
+  "en": "Quality & Safety:",
+  "sw": "Ubora na Usalama:"
+ },
+ {
+  "key": "projects.all",
+  "en": "All Projects",
+  "sw": "Miradi Yote"
+ },
+ {
+  "key": "projects.all_status",
+  "en": "All statuses",
+  "sw": "Hali zote"
+ },
+ {
+  "key": "projects.banner_sub",
+  "en": "Landmark structural and infrastructure engineering works across the region.",
+  "sw": "Kazi kubwa za kihandisi za muundo na miundombinu katika kanda yetu."
+ },
+ {
+  "key": "projects.banner_title",
+  "en": "Projects Portfolio",
+  "sw": "Miradi Yetu"
+ },
+ {
+  "key": "projects.load_more",
+  "en": "Load more projects",
+  "sw": "Pakia miradi zaidi"
+ },
+ {
+  "key": "projects.location",
+  "en": "Location",
+  "sw": "Mahali"
+ },
+ {
+  "key": "projects.none",
+  "en": "No projects match the selected filters.",
+  "sw": "Hakuna miradi inayolingana na vichujio."
+ },
+ {
+  "key": "projects.search",
+  "en": "Search by name, location...",
+  "sw": "Tafuta kwa jina, mahali..."
+ },
+ {
+  "key": "projects.type_building",
+  "en": "Building Construction",
+  "sw": "Ujenzi wa Majengo"
+ },
+ {
+  "key": "projects.type_industrial",
+  "en": "Industrial",
+  "sw": "Viwanda"
+ },
+ {
+  "key": "projects.type_infrastructure",
+  "en": "Infrastructure",
+  "sw": "Miundombinu"
+ },
+ {
+  "key": "projects.type_water",
+  "en": "Water Supply",
+  "sw": "Usambazaji wa Maji"
+ },
+ {
+  "key": "projects.view_details",
+  "en": "View Details",
+  "sw": "Tazama Zaidi"
+ },
+ {
+  "key": "seo.about.description",
+  "en": "Who we are, our vision, mission and leadership.",
+  "sw": "Sisi ni nani, dira, dhima na uongozi wetu."
+ },
+ {
+  "key": "seo.about.keywords",
+  "en": "about, directors, management",
+  "sw": "kuhusu, wakurugenzi, uongozi"
+ },
+ {
+  "key": "seo.about.title",
+  "en": "About Us",
+  "sw": "Kuhusu Sisi"
+ },
+ {
+  "key": "seo.careers.description",
+  "en": "Build your career with our engineering team.",
+  "sw": "Jenga taaluma yako pamoja na timu yetu ya wahandisi."
+ },
+ {
+  "key": "seo.careers.keywords",
+  "en": "careers, jobs",
+  "sw": "ajira, kazi"
+ },
+ {
+  "key": "seo.careers.title",
+  "en": "Careers",
+  "sw": "Nafasi za Kazi"
+ },
+ {
+  "key": "seo.contact.description",
+  "en": "Contact our offices for a quote.",
+  "sw": "Wasiliana na ofisi zetu kupata makadirio."
+ },
+ {
+  "key": "seo.contact.keywords",
+  "en": "contact, email, phone",
+  "sw": "mawasiliano, barua pepe, simu"
+ },
+ {
+  "key": "seo.contact.title",
+  "en": "Contact Us",
+  "sw": "Wasiliana Nasi"
+ },
+ {
+  "key": "seo.gallery.description",
+  "en": "Site photos and drone footage of our projects.",
+  "sw": "Picha za maeneo ya kazi na za droni za miradi yetu."
+ },
+ {
+  "key": "seo.gallery.keywords",
+  "en": "gallery, photos, drone",
+  "sw": "picha, droni"
+ },
+ {
+  "key": "seo.gallery.title",
+  "en": "Gallery",
+  "sw": "Picha"
+ },
+ {
+  "key": "seo.home.description",
+  "en": "Building, civil, electrical and infrastructure engineering contractor.",
+  "sw": "Mkandarasi wa ujenzi wa majengo, kazi za kiraia, umeme na miundombinu."
+ },
+ {
+  "key": "seo.home.keywords",
+  "en": "construction, engineering, contractor",
+  "sw": "ujenzi, uhandisi, mkandarasi"
+ },
+ {
+  "key": "seo.home.title",
+  "en": "",
+  "sw": ""
+ },
+ {
+  "key": "seo.news.description",
+  "en": "Latest updates and company news.",
+  "sw": "Taarifa na habari mpya za kampuni."
+ },
+ {
+  "key": "seo.news.keywords",
+  "en": "news, announcements",
+  "sw": "habari, matangazo"
+ },
+ {
+  "key": "seo.news.title",
+  "en": "News",
+  "sw": "Habari"
+ },
+ {
+  "key": "seo.projects.description",
+  "en": "Explore our construction portfolio.",
+  "sw": "Tazama miradi yetu ya ujenzi."
+ },
+ {
+  "key": "seo.projects.keywords",
+  "en": "projects, portfolio",
+  "sw": "miradi"
+ },
+ {
+  "key": "seo.projects.title",
+  "en": "Projects",
+  "sw": "Miradi"
+ },
+ {
+  "key": "seo.services.description",
+  "en": "Building, civil and electrical engineering services.",
+  "sw": "Huduma za ujenzi, kazi za kiraia na uhandisi wa umeme."
+ },
+ {
+  "key": "seo.services.keywords",
+  "en": "services, building, civil works",
+  "sw": "huduma, ujenzi, kazi za kiraia"
+ },
+ {
+  "key": "seo.services.title",
+  "en": "Our Services",
+  "sw": "Huduma Zetu"
+ },
+ {
+  "key": "services.banner_sub",
+  "en": "Custom industrial, civil infrastructure, and commercial engineering solutions.",
+  "sw": "Ufumbuzi wa kihandisi wa viwanda, miundombinu ya kiraia, na biashara."
+ },
+ {
+  "key": "services.banner_title",
+  "en": "Our Services",
+  "sw": "Huduma Zetu"
+ },
+ {
+  "key": "services.benefits",
+  "en": "Key benefits",
+  "sw": "Faida kuu"
+ },
+ {
+  "key": "services.btn_details",
+  "en": "Read Details",
+  "sw": "Soma Zaidi"
+ },
+ {
+  "key": "services.consult_text",
+  "en": "Speak with our senior structural consultants and engineering managers today.",
+  "sw": "Zungumza na washauri wetu wakuu wa miundo na mameneja wa uhandisi leo."
+ },
+ {
+  "key": "services.consult_title",
+  "en": "Need Construction Consultation?",
+  "sw": "Unahitaji Ushauri wa Ujenzi?"
+ },
+ {
+  "key": "services.eyebrow",
+  "en": "What we offer",
+  "sw": "Tunachotoa"
+ },
+ {
+  "key": "services.free_quote",
+  "en": "Get a Free Quote",
+  "sw": "Pata Makadirio Bure"
+ },
+ {
+  "key": "services.heading_a",
+  "en": "Complete engineering",
+  "sw": "Suluhisho kamili za"
+ },
+ {
+  "key": "services.heading_b",
+  "en": "& construction solutions",
+  "sw": "uhandisi na ujenzi"
+ },
+ {
+  "key": "services.other",
+  "en": "All services",
+  "sw": "Huduma zote"
+ },
+ {
+  "key": "services.overview",
+  "en": "Service overview",
+  "sw": "Muhtasari wa huduma"
+ },
+ {
+  "key": "services.process_eyebrow",
+  "en": "How we work",
+  "sw": "Tunavyofanya kazi"
+ },
+ {
+  "key": "services.process_title",
+  "en": "Our working process",
+  "sw": "Mchakato wetu wa kazi"
+ },
+ {
+  "key": "services.speciality",
+  "en": "Service speciality",
+  "sw": "Huduma maalum"
+ },
+ {
+  "key": "services.step1_d",
+  "en": "We listen, visit the site and understand your goals and budget.",
+  "sw": "Tunakusikiliza, tunatembelea eneo na kuelewa malengo na bajeti yako."
+ },
+ {
+  "key": "services.step1_t",
+  "en": "Consultation",
+  "sw": "Ushauri"
+ },
+ {
+  "key": "services.step2_d",
+  "en": "Drawings, BOQ and a clear schedule before any work starts.",
+  "sw": "Michoro, BOQ na ratiba iliyo wazi kabla ya kazi kuanza."
+ },
+ {
+  "key": "services.step2_t",
+  "en": "Planning & Design",
+  "sw": "Mipango na Usanifu"
+ },
+ {
+  "key": "services.step3_d",
+  "en": "Skilled teams build with quality and safety controls daily.",
+  "sw": "Timu zenye ujuzi zinajenga kwa udhibiti wa ubora na usalama kila siku."
+ },
+ {
+  "key": "services.step3_t",
+  "en": "Construction",
+  "sw": "Ujenzi"
+ },
+ {
+  "key": "services.step4_d",
+  "en": "Testing, inspection and delivery of a finished project.",
+  "sw": "Majaribio, ukaguzi na kukabidhi mradi uliokamilika."
+ },
+ {
+  "key": "services.step4_t",
+  "en": "Handover",
+  "sw": "Makabidhiano"
+ },
+ {
+  "key": "status.active",
+  "en": "Active",
+  "sw": "Inaendelea"
+ },
+ {
+  "key": "status.cancelled",
+  "en": "Cancelled",
+  "sw": "Imefutwa"
+ },
+ {
+  "key": "status.completed",
+  "en": "Completed",
+  "sw": "Imekamilika"
+ },
+ {
+  "key": "status.on_hold",
+  "en": "On Hold",
+  "sw": "Imesimamishwa"
+ },
+ {
+  "key": "topbar.hours",
+  "en": "Mon - Sat: 8am - 5pm",
+  "sw": "Jtatu - Jumamosi: 2 Asubuhi - 11 Jioni"
+ },
+ {
+  "key": "topbar.portal",
+  "en": "Staff Portal",
+  "sw": "Mfumo wa Wafanyakazi"
+ },
+ {
+  "key": "topbar.staff_mail",
+  "en": "Staff Mail",
+  "sw": "Barua Pepe"
+ },
+ {
+  "key": "validation.email",
+  "en": "Please enter a valid email address.",
+  "sw": "Tafadhali weka barua pepe sahihi."
+ },
+ {
+  "key": "validation.minlength",
+  "en": "This field is too short.",
+  "sw": "Sehemu hii ni fupi mno."
+ },
+ {
+  "key": "validation.required",
+  "en": "This field is required.",
+  "sw": "Sehemu hii inahitajika."
+ }
+]

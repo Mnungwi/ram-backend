@@ -114,6 +114,16 @@ router.get("/faqs", async (req, res, next) => {
   }
 });
 
+// GET /api/public/texts — every label/heading/message the website shows: { key: { en, sw } }
+router.get("/texts", async (req, res, next) => {
+  try {
+    const { getWebsiteTexts } = require("../services/websiteTexts");
+    return successResponse(res, await getWebsiteTexts(), "Website texts retrieved successfully");
+  } catch (err) {
+    next(err);
+  }
+});
+
 // GET /api/public/settings
 router.get("/settings", async (req, res, next) => {
   try {

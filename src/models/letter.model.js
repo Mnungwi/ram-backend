@@ -61,6 +61,29 @@ const OfficialLetter = sequelize.define(
     forwardedById: { type: DataTypes.UUID, allowNull: true },
     forwardedAt: { type: DataTypes.DATE, allowNull: true },
 
+    // ── FOLLOW-UP (urgent letters) ──
+    // An urgent letter gets a due date; if nothing is recorded by then
+    // (e.g. an IPC letter not paid / no reply received) the follow-up job
+    // (services/letterFollowUp.js) alerts the people involved and puts a
+    // follow-up event on the calendar, repeating until action is recorded.
+    dueDate: { type: DataTypes.DATEONLY, allowNull: true },
+    followUpStatus: { type: DataTypes.ENUM("none", "pending", "done"), allowNull: false, defaultValue: "none" },
+    actionTakenAt: { type: DataTypes.DATE, allowNull: true },
+    actionTakenById: { type: DataTypes.UUID, allowNull: true },
+    actionNote: { type: DataTypes.TEXT, allowNull: true },
+    followUpEventId: { type: DataTypes.UUID, allowNull: true },
+    followUpAlertedAt: { type: DataTypes.DATE, allowNull: true },
+    followUpAlertCount: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
+
+    // ── DISPATCH (recorded after the letter physically left the office) ──
+    // The dispatched copy itself (signed/stamped copy, courier slip,
+    // acknowledgement) is an attachment with entityType "letter_dispatch".
+    dispatchedAt: { type: DataTypes.DATEONLY, allowNull: true },
+    dispatchMethod: { type: DataTypes.STRING(50), allowNull: true }, // hand delivery, courier, post, email…
+    dispatchReceivedBy: { type: DataTypes.STRING(200), allowNull: true }, // who received it at the other end
+    dispatchNote: { type: DataTypes.TEXT, allowNull: true },
+    dispatchRecordedById: { type: DataTypes.UUID, allowNull: true },
+
     emailMessageId: { type: DataTypes.STRING(255), allowNull: true }, // ID ya email iliyotumwa (kwa rejea)
     emailError: { type: DataTypes.TEXT, allowNull: true }, // kama kutuma kulishindikana
 
@@ -120,38 +143,59 @@ const OfficialLetter = sequelize.define(
   { tableName: "official_letters" },
 );
 
-// Raw SQL migration to add 'type' column if missing in mysql
-sequelize.query("ALTER TABLE official_letters ADD COLUMN type ENUM('incoming', 'outgoing', 'internal', 'memo') DEFAULT 'outgoing';")
-  .then(() => console.log("✅ official_letters: type column has been migrated successfully."))
-  .catch((err) => {
-    if (err.parent && err.parent.errno === 1060) {
-      console.log("ℹ️ official_letters: type column already exists.");
-    } else {
-      console.error("⚠️ official_letters type column migration failed:", err.message);
+// Raw SQL migrations za official_letters.
+// ZAMANI zilikuwa "fire-and-forget" (sequelize.query bila await) wakati model
+// inapopakiwa — zilikimbia SAMBAMBA na sequelize.sync({ alter: true }) ya
+// server.js na kusababisha "ER_LOCK_DEADLOCK" (server ikaanguka kwa bahati
+// mbaya ya muda). Sasa ni function moja inayoendeshwa kwa mpangilio na
+// server.js huisubiri (await) KABLA ya sync. Kila hatua ni idempotent.
+async function migrateOfficialLetters() {
+  const run = async (sql, onError) => {
+    try {
+      await sequelize.query(sql);
+      return true;
+    } catch (err) {
+      if (onError) onError(err);
+      return false;
     }
-  });
+  };
 
-// Raw SQL migration to add 'letterDate' and 'priority' if missing
-sequelize.query("ALTER TABLE official_letters ADD COLUMN letterDate DATE NULL;")
-  .catch(() => {});
-sequelize.query("ALTER TABLE official_letters ADD COLUMN priority ENUM('low', 'normal', 'high', 'urgent') DEFAULT 'normal';")
-  .catch(() => {});
+  // 'type' column
+  if (
+    await run("ALTER TABLE official_letters ADD COLUMN type ENUM('incoming', 'outgoing', 'internal', 'memo') DEFAULT 'outgoing';", (err) => {
+      if (err.parent && err.parent.errno === 1060) console.log("ℹ️ official_letters: type column already exists.");
+      else if (!(err.parent && err.parent.errno === 1146)) console.error("⚠️ official_letters type column migration failed:", err.message);
+    })
+  ) {
+    console.log("✅ official_letters: type column has been migrated successfully.");
+  }
 
-// Widen status enum to include 'Pending Signature' (forward-for-signature workflow)
-sequelize.query(
-  "ALTER TABLE official_letters MODIFY COLUMN status ENUM('Draft','Pending Approval','Pending Signature','Approved','Sent','Archived') DEFAULT 'Draft';"
-).then(() => console.log("✅ official_letters: status enum widened to include 'Pending Signature'."))
-  .catch((err) => console.error("⚠️ official_letters status enum migration failed:", err.message));
+  // 'letterDate' na 'priority'
+  await run("ALTER TABLE official_letters ADD COLUMN letterDate DATE NULL;");
+  await run("ALTER TABLE official_letters ADD COLUMN priority ENUM('low', 'normal', 'high', 'urgent') DEFAULT 'normal';");
 
-// Forward-for-signature columns — collation MUST match users.id (utf8mb4_bin) or the
-// belongsTo(User) foreign key Sequelize adds on sync({alter:true}) fails with errno 150.
-sequelize.query("ALTER TABLE official_letters ADD COLUMN forwardedToId CHAR(36) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NULL;").catch(() => {});
-sequelize.query("ALTER TABLE official_letters ADD COLUMN forwardedById CHAR(36) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NULL;").catch(() => {});
-sequelize.query("ALTER TABLE official_letters ADD COLUMN forwardedAt DATETIME NULL;").catch(() => {});
-// One-time repair for columns already created (on servers that ran the migration
-// before this collation fix) — MODIFY is a no-op if already correct.
-sequelize.query("ALTER TABLE official_letters MODIFY COLUMN forwardedToId CHAR(36) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NULL;").catch(() => {});
-sequelize.query("ALTER TABLE official_letters MODIFY COLUMN forwardedById CHAR(36) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NULL;").catch(() => {});
+  // Widen status enum to include 'Pending Signature' (forward-for-signature workflow)
+  if (
+    await run(
+      "ALTER TABLE official_letters MODIFY COLUMN status ENUM('Draft','Pending Approval','Pending Signature','Approved','Sent','Archived') DEFAULT 'Draft';",
+      (err) => {
+        if (!(err.parent && err.parent.errno === 1146)) console.error("⚠️ official_letters status enum migration failed:", err.message);
+      },
+    )
+  ) {
+    console.log("✅ official_letters: status enum widened to include 'Pending Signature'.");
+  }
+
+  // Forward-for-signature columns — collation MUST match users.id (utf8mb4_bin) or the
+  // belongsTo(User) foreign key Sequelize adds on sync({alter:true}) fails with errno 150.
+  await run("ALTER TABLE official_letters ADD COLUMN forwardedToId CHAR(36) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NULL;");
+  await run("ALTER TABLE official_letters ADD COLUMN forwardedById CHAR(36) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NULL;");
+  await run("ALTER TABLE official_letters ADD COLUMN forwardedAt DATETIME NULL;");
+  // One-time repair for columns already created (on servers that ran the migration
+  // before this collation fix) — MODIFY is a no-op if already correct.
+  await run("ALTER TABLE official_letters MODIFY COLUMN forwardedToId CHAR(36) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NULL;");
+  await run("ALTER TABLE official_letters MODIFY COLUMN forwardedById CHAR(36) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NULL;");
+}
 
 // ─── LETTER COMMENT (notes left when signing / forwarding / reviewing) ─────────
 const LetterComment = sequelize.define(
@@ -176,4 +220,4 @@ const LetterComment = sequelize.define(
   },
 );
 
-module.exports = { OfficialLetter, LetterComment, STATUS_VALUES };
+module.exports = { OfficialLetter, LetterComment, STATUS_VALUES, migrateOfficialLetters };

@@ -7,6 +7,7 @@ const {
   ExpenseCategory,
   FundingSource,
 } = require("../models/finance.model");
+const { workflowContext, applyRelevance, withActions, allowedActions, isRelevant } = require("../utils/workflow");
 
 const { Technician } = require("../models/technician.model"); // rekebisha path kama tofauti
 const {
@@ -15,6 +16,7 @@ const {
   Supplier,
   LocalPurchaseOrder,
   LPOItem,
+  JobRate,
 } = require("../models/index");
 const {
   successResponse,
@@ -22,6 +24,8 @@ const {
   paginatedResponse,
   getPagination,
 } = require("../utils/response");
+const { OtherPayment } = require("../models/finance.model");
+const { sumOther } = require("./otherPaymentController");
 const { Op } = require("sequelize");
 
 const ACTIVITY_INCLUDE = {
@@ -49,6 +53,51 @@ const LPO_BASIC_INCLUDE = {
   as: "lpo",
   attributes: ["id", "lpoNo", "total", "status"],
 };
+const JOB_RATE_INCLUDE = {
+  model: JobRate,
+  as: "jobRate",
+  attributes: ["id", "title", "unit", "unitPrice"],
+};
+
+/**
+ * Malipo kwa kazi (job rate): kama jobRateId imetolewa, amount inakokotolewa
+ * = quantity × unitRate (unitRate ni bei ya job, au iliyotolewa kwa mkono).
+ * Inarudisha { error } au { fields } za kuhifadhi kwenye Payment.
+ */
+// Kiasi kikubwa kuliko hiki ni kosa la kuandika (column ni DECIMAL(15,2) — MySQL
+// ingekata kimya kimya hadi 9,999,999,999,999.99 badala ya kukataa).
+const MAX_AMOUNT = 999999999999.99; // < 1 trilioni TZS
+const amountError = (v, label = "Amount") => {
+  const n = parseFloat(v);
+  if (!isFinite(n)) return `${label} is not a valid number`;
+  if (n > MAX_AMOUNT) return `${label} (${n.toLocaleString()}) is unrealistically large — please check the figures`;
+  return null;
+};
+
+async function resolveJobFields(body, existing) {
+  const jobRateId = body.jobRateId !== undefined ? body.jobRateId : existing?.jobRateId;
+  if (!jobRateId) {
+    return { fields: { jobRateId: null, quantity: null, unitRate: null, unit: null } };
+  }
+  const job = await JobRate.findByPk(jobRateId);
+  if (!job) return { error: "Job rate not found" };
+  const quantity = parseFloat(body.quantity !== undefined ? body.quantity : existing?.quantity);
+  if (!quantity || quantity <= 0) return { error: "Quantity of work done is required" };
+  const rateIn = body.unitRate !== undefined && body.unitRate !== null && body.unitRate !== ""
+    ? parseFloat(body.unitRate)
+    : existing && existing.jobRateId === job.id && body.jobRateId === undefined
+      ? parseFloat(existing.unitRate)
+      : parseFloat(job.unitPrice);
+  if (!rateIn || rateIn <= 0) return { error: "A valid unit rate is required" };
+  const amount = Math.round(quantity * rateIn * 100) / 100;
+  const tooBig = amountError(amount, `Amount (${quantity.toLocaleString()} × ${rateIn.toLocaleString()})`);
+  if (tooBig) return { error: tooBig };
+  return {
+    fields: { jobRateId: job.id, quantity, unitRate: rateIn, unit: job.unit, amount },
+    defaultDescription: `${job.title} — ${quantity.toLocaleString()} ${job.unit} @ ${rateIn.toLocaleString()}`,
+  };
+}
+
 const USER_CREATED_INCLUDE = {
   model: User,
   as: "createdBy",
@@ -85,7 +134,8 @@ exports.getOverview = async (req, res, next) => {
         })) || 0
       : 0;
 
-    const totalPaid = totalPaidVal + totalExpensesVal + parseFloat(paidInvoicesTotal);
+    const otherPaid = await sumOther({ projectId });
+    const totalPaid = totalPaidVal + totalExpensesVal + parseFloat(paidInvoicesTotal) + otherPaid;
 
     const totalInvoiceAmount = invoices.reduce((s, i) => s + parseFloat(i.amount || 0), 0);
     const remainingInvoices = totalInvoiceAmount - parseFloat(paidInvoicesTotal);
@@ -105,9 +155,11 @@ exports.getOverview = async (req, res, next) => {
     const totalCommitted = remainingInvoices + lpoTotal;
     const totalBalance = totalBudget - totalPaid;
 
-    const retentionHeld = 0;
-    const retentionReleased = 0;
-    const retentionRate = 0;
+    // Retention inatoka kwenye IPC zilizothibitishwa (Interim Payment Certificates)
+    const ipcS = await require("./ipcController").ipcSummary(projectId);
+    const retentionHeld = ipcS.retentionBalance;
+    const retentionReleased = ipcS.retentionReleased;
+    const retentionRate = ipcS.retentionRate;
 
     return successResponse(res, {
       overview: {
@@ -119,8 +171,115 @@ exports.getOverview = async (req, res, next) => {
         retentionReleased,
         retentionPending: retentionHeld,
         retentionRate: +retentionRate.toFixed(2),
+        retentionTotal: ipcS.retentionHeld,
+        ipcCertified: ipcS.netCertified,
+        ipcReceived: ipcS.received,
+        ipcOutstanding: ipcS.outstanding,
       },
     });
+  } catch (err) {
+    next(err);
+  }
+};
+
+// ══════════════════════════════════════════════════════════════
+// SPENDING CHECK — linganisha malipo mapya na budget kabla ya kuhifadhi
+// POST /projects/:projectId/finance/budget/check
+// body: { activityId?, amount, excludePaymentId?, excludeExpenseId?, excludeInvoiceId? }
+// ══════════════════════════════════════════════════════════════
+const SPEND_WARNING_PCT = 75;
+const spendLevel = (pct) => (pct > 100 ? "exceeded" : pct >= SPEND_WARNING_PCT ? "warning" : "ok");
+const n2 = (v) => +(parseFloat(v || 0) || 0).toFixed(2);
+
+/** Matumizi (spent) na ahadi (committed) kwa activity moja au project nzima. */
+async function spendingFor(projectId, activityId, ex = {}) {
+  const scope = { projectId };
+  if (activityId) scope.activityId = activityId;
+  const notId = (id) => (id ? { id: { [Op.ne]: id } } : {});
+
+  const [payments, expensesSum, invoices, lpos, otherSum] = await Promise.all([
+    Payment.findAll({ where: { ...scope, ...notId(ex.excludePaymentId) }, attributes: ["amount", "status"] }),
+    Expense.sum("amount", { where: { ...scope, ...notId(ex.excludeExpenseId) } }),
+    Invoice.findAll({ where: { ...scope, ...notId(ex.excludeInvoiceId) }, attributes: ["id", "amount", "lpoId"] }),
+    LocalPurchaseOrder.findAll({
+      where: { ...scope, status: { [Op.notIn]: ["draft", "cancelled"] } },
+      attributes: ["id", "total"],
+    }),
+    sumOther({ ...scope, ...notId(ex.excludeOtherPaymentId) }),
+  ]);
+
+  const paidPayments = payments.filter((p) => p.status === "Paid").reduce((s, p) => s + n2(p.amount), 0);
+  const pendingPayments = payments.filter((p) => p.status !== "Paid").reduce((s, p) => s + n2(p.amount), 0);
+  const invoiceIds = invoices.map((i) => i.id);
+  const invoicePaid = invoiceIds.length
+    ? n2(await InvoicePayment.sum("amount", { where: { invoiceId: { [Op.in]: invoiceIds } } }))
+    : 0;
+  const invoiceTotal = invoices.reduce((s, i) => s + n2(i.amount), 0);
+  const lpoWithInvoice = new Set(invoices.filter((i) => i.lpoId).map((i) => i.lpoId));
+  const lpoCommitted = lpos.filter((l) => !lpoWithInvoice.has(l.id)).reduce((s, l) => s + n2(l.total), 0);
+
+  return {
+    spent: n2(paidPayments + n2(expensesSum) + invoicePaid + n2(otherSum)),
+    committed: n2(pendingPayments + (invoiceTotal - invoicePaid) + lpoCommitted),
+  };
+}
+
+exports.spendingFor = spendingFor;
+
+function buildCheck(label, budget, usage, amount) {
+  const used = n2(usage.spent + usage.committed);
+  const after = n2(used + amount);
+  const pct = budget > 0 ? n2((after / budget) * 100) : null;
+  return {
+    label,
+    budget: n2(budget),
+    spent: usage.spent,
+    committed: usage.committed,
+    used,
+    amount: n2(amount),
+    after,
+    balanceAfter: n2(budget - after),
+    pct,
+    level: budget > 0 ? spendLevel(pct) : "unbudgeted",
+  };
+}
+
+exports.checkSpending = async (req, res, next) => {
+  try {
+    const { projectId } = req.params;
+    const { activityId, amount, excludePaymentId, excludeExpenseId, excludeInvoiceId, excludeOtherPaymentId } = req.body || {};
+    const amt = n2(amount);
+    const ex = { excludePaymentId, excludeExpenseId, excludeInvoiceId, excludeOtherPaymentId };
+
+    // Kiasi kisicho cha kawaida (kosa la kuandika) — hakuna haja ya kulinganisha na budget
+    const invalid = amountError(amount);
+    if (invalid) {
+      return successResponse(res, { warningPct: SPEND_WARNING_PCT, overall: "invalid", message: invalid, checks: [] });
+    }
+
+    const checks = [];
+
+    if (activityId) {
+      const [activity, budget] = await Promise.all([
+        Activity.findOne({ where: { id: activityId, projectId }, attributes: ["id", "name"] }),
+        Budget.findOne({ where: { projectId, activityId } }),
+      ]);
+      const usage = await spendingFor(projectId, activityId, ex);
+      checks.push({
+        scope: "activity",
+        ...buildCheck(activity?.name || "Activity", budget ? n2(budget.budgetAmount) : 0, usage, amt),
+      });
+    }
+
+    // Project nzima: jumla ya budgets zote za activities
+    const totalBudget = n2(await Budget.sum("budgetAmount", { where: { projectId } }));
+    const projectUsage = await spendingFor(projectId, null, ex);
+    checks.push({ scope: "project", ...buildCheck("Whole project", totalBudget, projectUsage, amt) });
+
+    const rank = { ok: 0, unbudgeted: 1, warning: 2, exceeded: 3 };
+    const overall = checks.reduce((w, c) => (rank[c.level] > rank[w] ? c.level : w), "ok");
+
+    return successResponse(res, { warningPct: SPEND_WARNING_PCT, overall, checks });
   } catch (err) {
     next(err);
   }
@@ -232,7 +391,8 @@ exports.getBudget = async (req, res, next) => {
         const paid =
           (parseFloat(paidPayments) || 0) +
           (parseFloat(paidExpenses) || 0) +
-          parseFloat(paidInvoicesTotal);
+          parseFloat(paidInvoicesTotal) +
+          (await sumOther({ projectId, activityId: b.activityId }));
         const committed = remainingInvoices + committedLpos;
         const budgetAmount = parseFloat(b.budgetAmount);
 
@@ -309,9 +469,13 @@ exports.getCashFlow = async (req, res, next) => {
     const totalBudget = (await Budget.sum("budgetAmount", { where: { projectId } })) || 0;
     const monthlyPlanned = totalBudget / 12;
 
-    const [payments, expenses, invoicePayments] = await Promise.all([
+    const [payments, expenses, invoicePayments, otherPays] = await Promise.all([
       Payment.findAll({
         where: { projectId, status: "Paid", date: { [Op.between]: [from, to] } },
+        attributes: ["amount", "date"],
+      }),
+      OtherPayment.findAll({
+        where: { projectId, date: { [Op.between]: [from, to] } },
         attributes: ["amount", "date"],
       }),
       Expense.findAll({
@@ -326,7 +490,7 @@ exports.getCashFlow = async (req, res, next) => {
     ]);
 
     const actualByMonth = Array(12).fill(0);
-    [...payments, ...expenses, ...invoicePayments].forEach((row) => {
+    [...payments, ...expenses, ...invoicePayments, ...otherPays].forEach((row) => {
       const m = new Date(row.date).getMonth();
       if (m >= 0 && m < 12) actualByMonth[m] += parseFloat(row.amount) || 0;
     });
@@ -473,12 +637,17 @@ exports.getBudgetDetail = async (req, res, next) => {
       )
       .reduce((s, l) => s + parseFloat(l.total || 0), 0);
 
+    const otherPayments = await OtherPayment.findAll({
+      where: { projectId, activityId: budget.activityId },
+      order: [["date", "DESC"]],
+    });
     const paidTotal =
       payments
         .filter((p) => p.status === "Paid")
         .reduce((s, p) => s + parseFloat(p.amount), 0) +
       expenses.reduce((s, e) => s + parseFloat(e.amount), 0) +
-      parseFloat(paidInvoicesTotal);
+      parseFloat(paidInvoicesTotal) +
+      otherPayments.reduce((s, o) => s + parseFloat(o.amount), 0);
 
     const invoicesWithBalance = await Promise.all(
       invoices.map(withInvoiceBalance),
@@ -525,10 +694,12 @@ exports.getBudgetDetail = async (req, res, next) => {
         balance: +(parseFloat(budget.budgetAmount) - paidTotal).toFixed(2),
         paymentsCount: payments.length,
         expensesCount: expenses.length,
+        otherPaymentsCount: otherPayments.length,
         lposCount: lpos.length,
       },
       payments,
       expenses,
+      otherPayments,
       invoices: invoicesWithBalance,
       lpos: lposWithInvoiceInfo,
     });
@@ -599,12 +770,14 @@ exports.getBudgetReport = async (req, res, next) => {
           )
           .reduce((s, l) => s + parseFloat(l.total || l.subtotal || 0), 0);
 
+        const otherPayments = await OtherPayment.findAll({ where: { projectId, activityId: b.activityId }, order: [["date", "ASC"]] });
         const paidTotal =
           payments
             .filter((p) => p.status === "Paid" || p.status === "Approved" || p.status === "Open")
             .reduce((s, p) => s + parseFloat(p.amount || 0), 0) +
           expenses.reduce((s, e) => s + parseFloat(e.amount || 0), 0) +
-          parseFloat(paidInvoicesTotal);
+          parseFloat(paidInvoicesTotal) +
+          otherPayments.reduce((s, o) => s + parseFloat(o.amount || 0), 0);
         const budgetAmount = parseFloat(b.budgetAmount || 0);
 
         const invoicesWithBalance = await Promise.all(
@@ -642,6 +815,7 @@ exports.getBudgetReport = async (req, res, next) => {
           balance: +(budgetAmount - paidTotal).toFixed(2),
           payments,
           expenses,
+          otherPayments,
           lpos: lposWithInvoiceInfo,
           invoices: invoicesWithBalance,
         };
@@ -697,12 +871,15 @@ exports.getBudgetReport = async (req, res, next) => {
       )
       .reduce((s, l) => s + parseFloat(l.total || l.subtotal || 0), 0);
 
+    const unbudgetedOther = (await OtherPayment.findAll({ where: { projectId }, order: [["date", "ASC"]] }))
+      .filter((o) => !o.activityId || !budgetedActivityIds.has(o.activityId));
     const unbudgetedPaid =
       unbudgetedPayments
         .filter(p => p.status === "Paid" || p.status === "Approved" || p.status === "Open")
         .reduce((s, p) => s + parseFloat(p.amount || 0), 0) +
       unbudgetedExpenses.reduce((s, e) => s + parseFloat(e.amount || 0), 0) +
-      parseFloat(unbudgetedPaidInvoicesTotal);
+      parseFloat(unbudgetedPaidInvoicesTotal) +
+      unbudgetedOther.reduce((s, o) => s + parseFloat(o.amount || 0), 0);
 
     const unbudgetedCommitted = unbudgetedRemainingInvoices + unbudgetedLpoTotal;
 
@@ -741,6 +918,7 @@ exports.getBudgetReport = async (req, res, next) => {
         balance: +(-unbudgetedPaid).toFixed(2),
         payments: unbudgetedPayments,
         expenses: unbudgetedExpenses,
+        otherPayments: unbudgetedOther,
         lpos: unbudgetedLposWithInvoiceInfo,
         invoices: unbudgetedInvoicesWithBalance,
       });
@@ -792,15 +970,19 @@ exports.listPayments = async (req, res, next) => {
     if (status) where.status = status;
     if (activityId) where.activityId = activityId;
 
+    const ctx = await workflowContext(req, projectId);
+    // ?view=report (finance ledger) → the full list for people allowed to see
+    // finance reports; the workflow screen shows only payments at my step.
+    if (!(req.query.view === "report" && ctx.perms.has("finance:view"))) applyRelevance(where, "payment", ctx);
     const { count, rows } = await Payment.findAndCountAll({
       where,
-      include: [ACTIVITY_INCLUDE, PAID_TO_INCLUDE, USER_CREATED_INCLUDE],
+      include: [ACTIVITY_INCLUDE, PAID_TO_INCLUDE, JOB_RATE_INCLUDE, USER_CREATED_INCLUDE],
       order: [["date", "DESC"]],
       limit,
       offset,
     });
 
-    return paginatedResponse(res, rows, count, page, limit);
+    return paginatedResponse(res, await withActions("payment", rows, ctx), count, page, limit);
   } catch (err) {
     next(err);
   }
@@ -811,7 +993,7 @@ exports.getPayment = async (req, res, next) => {
     const { projectId, paymentId } = req.params;
     const payment = await Payment.findOne({
       where: { id: paymentId, projectId },
-      include: [ACTIVITY_INCLUDE, PAID_TO_INCLUDE, USER_CREATED_INCLUDE],
+      include: [ACTIVITY_INCLUDE, PAID_TO_INCLUDE, JOB_RATE_INCLUDE, USER_CREATED_INCLUDE],
     });
     if (!payment) return errorResponse(res, "Payment not found", 404);
     return successResponse(res, { payment });
@@ -834,8 +1016,13 @@ exports.createPayment = async (req, res, next) => {
       status,
     } = req.body;
 
-    if (!description) return errorResponse(res, "Description is required", 400);
-    if (!amount || parseFloat(amount) <= 0)
+    const job = await resolveJobFields(req.body);
+    if (job.error) return errorResponse(res, job.error, 400);
+    const finalAmount = job.fields.amount ?? amount;
+    const finalDescription = description || job.defaultDescription;
+
+    if (!finalDescription) return errorResponse(res, "Description is required", 400);
+    if (!finalAmount || parseFloat(finalAmount) <= 0)
       return errorResponse(res, "A valid amount is required", 400);
     if (!date) return errorResponse(res, "Date is required", 400);
 
@@ -857,18 +1044,23 @@ exports.createPayment = async (req, res, next) => {
       projectId,
       activityId: activityId || null,
       paidToId: paidTo || null,
-      description,
-      amount: parseFloat(amount),
+      ...job.fields,
+      description: finalDescription,
+      amount: parseFloat(finalAmount),
       currency: currency || "TZS",
       date,
       dueDate: dueDate || null,
-      status: status || "Open",
+      // Workflow: every new payment waits for approval (by someone other than
+      // its creator), then it is paid. The client cannot skip steps by
+      // sending a status.
+      status: "Pending Approval",
       createdById: req.userId,
     });
 
     const full = await Payment.findByPk(payment.id, {
-      include: [ACTIVITY_INCLUDE, PAID_TO_INCLUDE],
+      include: [ACTIVITY_INCLUDE, PAID_TO_INCLUDE, JOB_RATE_INCLUDE],
     });
+    require("../services/stepNotifier").notifyNextActors("payment", payment.id, req.userId);
     return successResponse(res, { payment: full }, "Payment recorded", 201);
   } catch (err) {
     next(err);
@@ -908,11 +1100,36 @@ exports.updatePayment = async (req, res, next) => {
         return errorResponse(res, "Technician (paidTo) not found", 404);
     }
 
+    const job = await resolveJobFields(req.body, payment);
+    if (job.error) return errorResponse(res, job.error, 400);
+    const newAmount = job.fields.amount ?? (amount !== undefined ? parseFloat(amount) : parseFloat(payment.amount));
+    if (payment.status === "Paid" && Math.abs(newAmount - parseFloat(payment.amount)) > 0.001) {
+      return errorResponse(res, "Cannot change the amount of a payment that is already paid", 400);
+    }
+
+    // Workflow: "Approved" only comes from the approve step, and a payment can
+    // only be (partially) paid once it has been approved.
+    if (status !== undefined && status !== payment.status) {
+      const PAYABLE = ["Approved", "Partially Paid", "Overdue"];
+      if (!["Paid", "Partially Paid"].includes(status))
+        return errorResponse(res, "Use the Approve step to approve a payment — its status cannot be set directly", 400);
+      if (!PAYABLE.includes(payment.status))
+        return errorResponse(res, "This payment must be approved before it can be paid", 400);
+    }
+
+    // A payment to a person only becomes Paid through the recipient's
+    // fingerprint capture (POST .../payments/:paymentId/fingerprint).
+    const recipientId = paidTo ?? payment.paidToId;
+    if (status === "Paid" && payment.status !== "Paid" && recipientId && !payment.biometricVerified) {
+      return errorResponse(res, "The recipient's fingerprint must be captured to mark this payment as paid", 400);
+    }
+
     await payment.update({
       activityId: activityId ?? payment.activityId,
       paidToId: paidTo ?? payment.paidToId,
-      description: description ?? payment.description,
-      amount: amount !== undefined ? parseFloat(amount) : payment.amount,
+      ...job.fields,
+      description: description || job.defaultDescription || payment.description,
+      amount: newAmount,
       currency: currency ?? payment.currency,
       date: date ?? payment.date,
       dueDate: dueDate ?? payment.dueDate,
@@ -992,6 +1209,12 @@ exports.listInvoices = async (req, res, next) => {
     const where = { projectId };
     if (status) where.status = status;
 
+    // ?payable=1 → approved invoices that still owe money (e.g. site-fund
+    // requests that pay a supplier) — needed by people outside the invoice
+    // workflow, so not filtered by step. Otherwise: only invoices at my step.
+    const ctx = await workflowContext(req, projectId);
+    if (req.query.payable === "1") where.status = { [Op.in]: ["Approved", "Partially Paid", "Overdue"] };
+    else if (!(req.query.view === "report" && ctx.perms.has("finance:view"))) applyRelevance(where, "invoice", ctx);
     const { count, rows } = await Invoice.findAndCountAll({
       where,
       include: [ACTIVITY_INCLUDE, SUPPLIER_INCLUDE, LPO_BASIC_INCLUDE],
@@ -1001,7 +1224,7 @@ exports.listInvoices = async (req, res, next) => {
     });
 
     const withBalances = await Promise.all(rows.map(withInvoiceBalance));
-    return paginatedResponse(res, withBalances, count, page, limit);
+    return paginatedResponse(res, await withActions("invoice", withBalances, ctx), count, page, limit);
   } catch (err) {
     next(err);
   }
@@ -1033,6 +1256,14 @@ exports.createInvoice = async (req, res, next) => {
     if (supplierId) {
       const supplier = await Supplier.findByPk(supplierId);
       if (!supplier) return errorResponse(res, "Supplier not found", 404);
+    }
+
+    // Invoice moja isirekodiwe mara mbili (hatari ya kulipa mara mbili)
+    const duplicate = await Invoice.findOne({
+      where: { projectId, invoiceNo: String(invoiceNo).trim(), supplierId: supplierId || null },
+    });
+    if (duplicate) {
+      return errorResponse(res, `Invoice ${invoiceNo} is already recorded for this supplier`, 400);
     }
 
     if (lpoId) {
@@ -1076,6 +1307,7 @@ exports.createInvoice = async (req, res, next) => {
     const full = await Invoice.findByPk(invoice.id, {
       include: [ACTIVITY_INCLUDE, SUPPLIER_INCLUDE, LPO_BASIC_INCLUDE],
     });
+    require("../services/stepNotifier").notifyNextActors("invoice", invoice.id, req.userId);
     return successResponse(
       res,
       { invoice: await withInvoiceBalance(full) },
@@ -1127,12 +1359,39 @@ exports.updateInvoice = async (req, res, next) => {
       }
     }
 
-    await invoice.update({
-      ...req.body,
-      activityId: req.body.activityId || null,
-      supplierId: req.body.supplierId || null,
-      lpoId: req.body.lpoId || null,
-    });
+    // Kiasi kipya hakiwezi kuwa chini ya kilicholipwa tayari
+    const paidSoFar = parseFloat((await InvoicePayment.sum("amount", { where: { invoiceId } })) || 0);
+    if (req.body.amount !== undefined) {
+      const newAmt = parseFloat(req.body.amount);
+      if (!(newAmt > 0)) return errorResponse(res, "A valid amount is required", 400);
+      if (newAmt + 0.01 < paidSoFar) {
+        return errorResponse(res, `Amount cannot be less than what has already been paid (${paidSoFar.toFixed(2)})`, 400);
+      }
+    }
+    if (req.body.invoiceNo && req.body.invoiceNo !== invoice.invoiceNo) {
+      const dup = await Invoice.findOne({
+        where: {
+          projectId,
+          invoiceNo: String(req.body.invoiceNo).trim(),
+          supplierId: (req.body.supplierId ?? invoice.supplierId) || null,
+          id: { [Op.ne]: invoiceId },
+        },
+      });
+      if (dup) return errorResponse(res, `Invoice ${req.body.invoiceNo} is already recorded for this supplier`, 400);
+    }
+
+    // Sehemu zinazoruhusiwa tu — status/approval/malipo HAYABADILISHWI hapa
+    const ALLOWED = ["activityId", "supplierId", "lpoId", "invoiceNo", "description", "amount", "currency", "date", "dueDate", "notes"];
+    const patch = {};
+    for (const k of ALLOWED) if (req.body[k] !== undefined) patch[k] = req.body[k];
+    if ("activityId" in patch) patch.activityId = patch.activityId || null;
+    if ("supplierId" in patch) patch.supplierId = patch.supplierId || null;
+    if ("lpoId" in patch) patch.lpoId = patch.lpoId || null;
+    if ("amount" in patch) patch.amount = parseFloat(patch.amount);
+    if ("dueDate" in patch) patch.dueDate = patch.dueDate || null;
+
+    await invoice.update(patch);
+    if ("amount" in patch && paidSoFar > 0) await recalculateInvoiceStatus(invoice);
     return successResponse(
       res,
       { invoice: await withInvoiceBalance(invoice) },
@@ -1150,6 +1409,10 @@ exports.approveInvoice = async (req, res, next) => {
       where: { id: invoiceId, projectId },
     });
     if (!invoice) return errorResponse(res, "Invoice not found", 404);
+    if (!["Pending Approval", "Open"].includes(invoice.status)) {
+      // Zamani: kuidhinisha invoice iliyolipwa kuliirudisha "Approved" na kupoteza hali ya malipo
+      return errorResponse(res, `Invoice is already ${invoice.status.toLowerCase()}`, 400);
+    }
 
     await invoice.update({
       status: "Approved",
@@ -1173,7 +1436,7 @@ exports.approveInvoice = async (req, res, next) => {
 exports.recordInvoicePayment = async (req, res, next) => {
   try {
     const { projectId, invoiceId } = req.params;
-    const { amount, date, notes } = req.body;
+    const { amount, date, notes, method, reference } = req.body;
 
     if (!amount || parseFloat(amount) <= 0)
       return errorResponse(res, "A valid payment amount is required", 400);
@@ -1186,6 +1449,10 @@ exports.recordInvoicePayment = async (req, res, next) => {
     if (!invoice) return errorResponse(res, "Invoice not found", 404);
     if (invoice.status === "Paid")
       return errorResponse(res, "Invoice is already fully paid", 400);
+    // Malipo yanaruhusiwa tu kwa invoice iliyoidhinishwa (zamani API iliruhusu hata "Pending Approval")
+    if (!invoice.approvedById && !["Approved", "Partially Paid"].includes(invoice.status)) {
+      return errorResponse(res, "Approve this invoice before recording a payment", 400);
+    }
 
     const alreadyPaid =
       (await InvoicePayment.sum("amount", { where: { invoiceId } })) || 0;
@@ -1203,6 +1470,8 @@ exports.recordInvoicePayment = async (req, res, next) => {
       invoiceId,
       amount: parseFloat(amount),
       date,
+      method: method || null,
+      reference: reference ? String(reference).slice(0, 100) : null,
       notes,
       createdById: req.userId,
     });
@@ -1259,116 +1528,15 @@ exports.recordInvoicePayment = async (req, res, next) => {
 // Historia ya malipo yote ya sehemu-sehemu kwa Invoice hii
 exports.getInvoicePayments = async (req, res, next) => {
   try {
-    const { invoiceId } = req.params;
+    const { projectId, invoiceId } = req.params;
+    const invoice = await Invoice.findOne({ where: { id: invoiceId, projectId }, attributes: ["id"] });
+    if (!invoice) return errorResponse(res, "Invoice not found", 404);
     const payments = await InvoicePayment.findAll({
       where: { invoiceId },
-      order: [["date", "ASC"]],
+      include: [USER_CREATED_INCLUDE],
+      order: [["date", "ASC"], ["createdAt", "ASC"]],
     });
     return successResponse(res, { payments });
-  } catch (err) {
-    next(err);
-  }
-};
-
-// Helper: baada ya kuongeza/kuhariri/kufuta InvoicePayment, kokotoa upya
-// paidAmount na status ya Invoice husika
-async function recalcInvoiceStatus(invoiceId) {
-  const invoice = await Invoice.findByPk(invoiceId);
-  if (!invoice) return null;
-
-  const paidAmount =
-    (await InvoicePayment.sum("amount", { where: { invoiceId } })) || 0;
-  const fullyPaid = parseFloat(paidAmount) >= parseFloat(invoice.amount) - 0.01;
-  const partiallyPaid = parseFloat(paidAmount) > 0 && !fullyPaid;
-
-  let newStatus = invoice.status;
-  if (fullyPaid) newStatus = "Paid";
-  else if (partiallyPaid) newStatus = "Partially Paid";
-  else if (["Paid", "Partially Paid"].includes(invoice.status)) {
-    // Malipo yote yamefutwa/kupunguzwa hadi 0 — rudisha kwenye "Approved"
-    newStatus = "Approved";
-  }
-
-  await invoice.update({
-    status: newStatus,
-    paidAt: fullyPaid ? invoice.paidAt || new Date() : null,
-  });
-
-  return invoice;
-}
-
-// PUT /api/projects/:projectId/finance/invoices/:invoiceId/payments/:paymentId
-// Hariri rekodi ya malipo iliyopo (mfano: kurekebisha kiasi/tarehe kimakosa)
-exports.updateInvoicePayment = async (req, res, next) => {
-  try {
-    const { invoiceId, paymentId } = req.params;
-    const { amount, date, notes } = req.body;
-
-    const record = await InvoicePayment.findOne({
-      where: { id: paymentId, invoiceId },
-    });
-    if (!record) return errorResponse(res, "Payment record not found", 404);
-
-    const invoice = await Invoice.findByPk(invoiceId);
-    if (!invoice) return errorResponse(res, "Invoice not found", 404);
-
-    if (amount !== undefined) {
-      if (parseFloat(amount) <= 0)
-        return errorResponse(res, "A valid payment amount is required", 400);
-
-      // Kagua kwamba kubadilisha kiasi hiki hakuzidishi jumla zaidi ya Invoice.amount
-      const otherPaymentsTotal =
-        (await InvoicePayment.sum("amount", {
-          where: { invoiceId, id: { [Op.ne]: paymentId } },
-        })) || 0;
-      const newTotal = parseFloat(otherPaymentsTotal) + parseFloat(amount);
-      if (newTotal > parseFloat(invoice.amount) + 0.01) {
-        return errorResponse(
-          res,
-          `Total payments would exceed invoice amount. Max allowed for this entry: ${(parseFloat(invoice.amount) - parseFloat(otherPaymentsTotal)).toFixed(2)}`,
-          400,
-        );
-      }
-    }
-
-    await record.update({
-      amount: amount !== undefined ? parseFloat(amount) : record.amount,
-      date: date ?? record.date,
-      notes: notes ?? record.notes,
-    });
-
-    const updatedInvoice = await recalcInvoiceStatus(invoiceId);
-
-    return successResponse(
-      res,
-      { payment: record, invoice: await withInvoiceBalance(updatedInvoice) },
-      "Payment record updated",
-    );
-  } catch (err) {
-    next(err);
-  }
-};
-
-// DELETE /api/projects/:projectId/finance/invoices/:invoiceId/payments/:paymentId
-// Futa rekodi ya malipo (mfano: iliingizwa kimakosa) — Invoice status
-// inarudi nyuma kiotomatiki (Paid -> Partially Paid -> Approved) kadri ya
-// kiasi kilichobaki
-exports.deleteInvoicePayment = async (req, res, next) => {
-  try {
-    const { invoiceId, paymentId } = req.params;
-    const record = await InvoicePayment.findOne({
-      where: { id: paymentId, invoiceId },
-    });
-    if (!record) return errorResponse(res, "Payment record not found", 404);
-
-    await record.destroy();
-    const updatedInvoice = await recalcInvoiceStatus(invoiceId);
-
-    return successResponse(
-      res,
-      { invoice: await withInvoiceBalance(updatedInvoice) },
-      "Payment record deleted",
-    );
   } catch (err) {
     next(err);
   }
@@ -1405,7 +1573,7 @@ async function recalculateInvoiceStatus(invoice) {
 exports.updateInvoicePayment = async (req, res, next) => {
   try {
     const { projectId, invoiceId, paymentId } = req.params;
-    const { amount, date, notes } = req.body;
+    const { amount, date, notes, method, reference } = req.body;
 
     const invoice = await Invoice.findOne({
       where: { id: invoiceId, projectId },
@@ -1442,6 +1610,8 @@ exports.updateInvoicePayment = async (req, res, next) => {
     await paymentRecord.update({
       amount: amount !== undefined ? parseFloat(amount) : paymentRecord.amount,
       date: date ?? paymentRecord.date,
+      method: method !== undefined ? method || null : paymentRecord.method,
+      reference: reference !== undefined ? (reference ? String(reference).slice(0, 100) : null) : paymentRecord.reference,
       notes: notes ?? paymentRecord.notes,
     });
 
@@ -1493,6 +1663,46 @@ exports.deleteInvoicePayment = async (req, res, next) => {
   }
 };
 
+// GET /api/projects/:projectId/finance/invoice-payments?supplierId=&from=&to=&search=
+// Historia ya malipo YOTE yaliyofanywa kwa invoices za project (kwa ripoti)
+exports.listAllInvoicePayments = async (req, res, next) => {
+  try {
+    const { projectId } = req.params;
+    const { supplierId, from, to } = req.query;
+    const invWhere = { projectId };
+    if (supplierId) invWhere.supplierId = supplierId;
+    const where = {};
+    if (from || to) {
+      where.date = {};
+      if (from) where.date[Op.gte] = from;
+      if (to) where.date[Op.lte] = to;
+    }
+    const payments = await InvoicePayment.findAll({
+      where,
+      include: [
+        {
+          model: Invoice,
+          as: "invoice",
+          where: invWhere,
+          attributes: ["id", "invoiceNo", "description", "amount", "status", "date", "supplierId", "lpoId"],
+          include: [SUPPLIER_INCLUDE, LPO_BASIC_INCLUDE],
+        },
+        USER_CREATED_INCLUDE,
+      ],
+      order: [["date", "DESC"], ["createdAt", "DESC"]],
+    });
+    const total = payments.reduce((s, p) => s + parseFloat(p.amount || 0), 0);
+    const suppliers = new Set(payments.map((p) => p.invoice?.supplierId).filter(Boolean)).size;
+    const invoices = new Set(payments.map((p) => p.invoiceId)).size;
+    return successResponse(res, {
+      payments,
+      summary: { count: payments.length, total: +total.toFixed(2), invoices, suppliers },
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
 exports.deleteInvoice = async (req, res, next) => {
   try {
     const { projectId, invoiceId } = req.params;
@@ -1500,6 +1710,15 @@ exports.deleteInvoice = async (req, res, next) => {
       where: { id: invoiceId, projectId },
     });
     if (!invoice) return errorResponse(res, "Invoice not found", 404);
+    // Usiache malipo bila invoice (zamani yalibaki "orphaned" na kuharibu takwimu)
+    const payments = await InvoicePayment.count({ where: { invoiceId } });
+    if (payments > 0) {
+      return errorResponse(res, `This invoice has ${payments} payment record(s). Delete the payments first.`, 400);
+    }
+    // Invoice iliyoidhinishwa/kulipwa ni rekodi ya kifedha — haifutwi (hata kama haina rekodi za malipo)
+    if (!["Open", "Pending Approval"].includes(invoice.status)) {
+      return errorResponse(res, `This invoice is ${invoice.status.toLowerCase()} and cannot be deleted`, 400);
+    }
     await invoice.destroy();
     return successResponse(res, null, "Invoice deleted");
   } catch (err) {

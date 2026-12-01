@@ -340,6 +340,35 @@ router.delete("/faqs/:id", async (req, res, next) => {
   }
 });
 
+// ── WEBSITE TEXTS (labels, headings, buttons, SEO fallbacks — EN/SW) ─────────
+
+router.get("/texts", async (req, res, next) => {
+  try {
+    const { getWebsiteTexts } = require("../services/websiteTexts");
+    return successResponse(res, await getWebsiteTexts(), "Website texts retrieved successfully");
+  } catch (err) {
+    next(err);
+  }
+});
+
+// body: { texts: [{ key, en, sw }] } — an empty SW is auto-translated from EN
+router.put("/texts", async (req, res, next) => {
+  try {
+    const { saveWebsiteTexts } = require("../services/websiteTexts");
+    const rows = Array.isArray(req.body?.texts) ? req.body.texts : [];
+    if (!rows.length) return errorResponse(res, "No texts to save", 400);
+    for (const r of rows) {
+      if (r && r.en && !String(r.sw || "").trim()) {
+        try { r.sw = (await translateToSw(r.en)) || ""; } catch { /* keep empty → website falls back to EN */ }
+      }
+    }
+    const saved = await saveWebsiteTexts(rows);
+    return successResponse(res, { saved }, `${saved} text(s) saved`);
+  } catch (err) {
+    next(err);
+  }
+});
+
 // ── SETTINGS MANAGEMENT (General Content Settings) ─────────
 
 router.get("/settings", async (req, res, next) => {
@@ -355,9 +384,25 @@ router.get("/settings", async (req, res, next) => {
   }
 });
 
+// Keys only a Super Admin may change: choosing the website design (theme) is a
+// platform-level decision — Website Managers edit content and colors only.
+const SUPER_ADMIN_ONLY_SETTINGS = ["website_theme"];
+
+async function isSuperAdmin(userId) {
+  const [rows] = await sequelize.query(
+    "SELECT 1 FROM user_roles ur JOIN roles r ON r.id = ur.roleId WHERE ur.userId = ? AND r.slug IN ('super_admin', 'system_admin') LIMIT 1",
+    { replacements: [userId] },
+  );
+  return rows.length > 0;
+}
+
 router.put("/settings", async (req, res, next) => {
   try {
     const body = req.body; // Expect key-value pairs
+    const restricted = Object.keys(body || {}).filter((k) => SUPER_ADMIN_ONLY_SETTINGS.includes(k));
+    if (restricted.length && !(await isSuperAdmin(req.userId))) {
+      return errorResponse(res, "Only a Super Admin can change the website design (theme).", 403);
+    }
     const upsert = async (key, val) => {
       await sequelize.query(`
         INSERT INTO website_settings (\`key\`, \`value\`, createdAt, updatedAt)

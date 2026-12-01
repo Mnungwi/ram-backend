@@ -8,10 +8,18 @@
     "dev": "nodemon src/server.js",
     "seed": "node src/seeders/index.js",
     "seed:all": "node src/seeders/runAllSeeders.js",
+    "seed:full": "node src/seeders/seedFull.js",
+    "seed:materials": "node src/seeders/seedConstructionMaterials.js",
+    "seed:jobs": "node src/seeders/seedConstructionJobs.js",
+    "seed:material-budget": "node src/seeders/seedMaterialBudget.js",
+    "seed:ipc": "node src/seeders/seedIpc.js",
+    "seed:events": "node src/seeders/seedEvents.js",
+    "seed:subcontractors": "node src/seeders/seedSubcontractors.js",
     "seed:old-db": "node src/seeders/seedFromOldDatabase.js",
     "migrate": "node src/config/migrate.js"
   },
   "dependencies": {
+    "@cantoo/pdf-lib": "^2.5.3",
     "bcryptjs": "^2.4.3",
     "cors": "^2.8.5",
     "dotenv": "^16.4.5",

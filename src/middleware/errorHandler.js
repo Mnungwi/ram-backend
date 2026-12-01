@@ -19,7 +19,15 @@ const errorHandler = (err, req, res, next) => {
 
   // Sequelize Foreign Key
   if (err.name === 'SequelizeForeignKeyConstraintError') {
-    return errorResponse(res, 'Referenced resource not found', 400);
+    // deleting something still in use (ER_ROW_IS_REFERENCED) vs. pointing at
+    // something that does not exist (ER_NO_REFERENCED_ROW) — say which
+    const code = err.parent?.code || '';
+    const m = /a foreign key constraint fails \(`[^`]+`\.`([^`]+)`/.exec(err.parent?.sqlMessage || '');
+    const what = m ? m[1].replace(/_/g, ' ') : 'other records';
+    if (code.startsWith('ER_ROW_IS_REFERENCED')) {
+      return errorResponse(res, `Cannot delete: it is still used by ${what}. Remove those first.`, 409);
+    }
+    return errorResponse(res, `The linked record was not found (${what}).`, 400);
   }
 
   // Multer file size

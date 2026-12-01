@@ -49,6 +49,7 @@ const StoreTransaction = sequelize.define('StoreTransaction', {
       'adjustment_in',     // Manual adjustment +
       'adjustment_out',    // Manual adjustment -
       'direct_receive',    // LPO received directly to project store
+      'worker_issue',      // Project store → a technician / worker
     ),
     allowNull: false,
   },
@@ -68,4 +69,18 @@ const StoreTransaction = sequelize.define('StoreTransaction', {
   notes:         { type: DataTypes.TEXT, allowNull: true },
 }, { tableName: 'store_transactions' });
 
-module.exports = { CentralStoreItem, ProjectStoreItem, StoreTransaction };
+// Issues to workers were written as 'worker_issue' before that value was in
+// the ENUM, so MySQL stored '' — restore the type on those rows (idempotent).
+async function repairStoreTransactionTypes() {
+  try {
+    const [res] = await sequelize.query(
+      "UPDATE store_transactions SET transactionType = 'worker_issue' WHERE (transactionType = '' OR transactionType IS NULL) AND referenceType = 'technician'",
+    );
+    const n = res?.affectedRows || 0;
+    if (n) console.log(`🧰 store_transactions: restored transactionType on ${n} worker issue(s)`);
+  } catch (e) {
+    console.warn('⚠️ store_transactions repair failed:', e.message);
+  }
+}
+
+module.exports = { CentralStoreItem, ProjectStoreItem, StoreTransaction, repairStoreTransactionTypes };

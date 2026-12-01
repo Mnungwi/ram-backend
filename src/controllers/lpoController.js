@@ -3,6 +3,7 @@ const {
   LPOItem,
   LPOComment,
 } = require("../models/lpo.model");
+const { workflowContext, applyRelevance, withActions, isRelevant, stepEnabled } = require("../utils/workflow");
 const { Requisition, RequisitionItem } = require("../models/requisition.model");
 const { User, Supplier, Project, Activity } = require("../models/index");
 const {
@@ -48,6 +49,9 @@ const LPO_INCLUDES = [
     as: "requisition",
     attributes: ["id", "requisitionNo", "siteLocation", "status"],
   },
+  // for the printable LPO (preview / PDF / Excel)
+  { model: Project, as: "project", attributes: ["id", "name", "projectCode", "location"] },
+  { model: Activity, as: "activity", attributes: ["id", "name"] },
 ];
 
 const generateLPONo = async () => {
@@ -65,6 +69,34 @@ const calculateTotals = (items, taxRate = 18) => {
   return { subtotal, tax, total: subtotal + tax };
 };
 
+// Prices are NOT entered when an LPO is drafted — the supplier's prices are
+// known when the LPO is sent, so they are entered at "Mark as Sent" (and can
+// be corrected afterwards with PUT …/prices). Until then items are 0.
+const priceOf = (v) => {
+  const n = parseFloat(String(v ?? "").replace(/,/g, ""));
+  return Number.isFinite(n) && n >= 0 ? n : 0;
+};
+
+// Statuses in which prices may be entered / corrected
+const PRICE_EDITABLE = ["approved", "sent", "partial", "received"];
+
+/**
+ * Applies unit prices ({ [itemId]: price }) and optionally a new VAT rate,
+ * recomputing item amounts and LPO totals. Returns the items.
+ */
+const applyPrices = async (lpo, prices = {}, taxRate) => {
+  const items = await LPOItem.findAll({ where: { lpoId: lpo.id }, order: [["serialNo", "ASC"]] });
+  for (const item of items) {
+    if (prices[item.id] === undefined || prices[item.id] === null || prices[item.id] === "") continue;
+    const unitPrice = priceOf(prices[item.id]);
+    await item.update({ unitPrice, amount: parseFloat(item.quantity) * unitPrice });
+  }
+  const rate = taxRate === undefined || taxRate === null || taxRate === "" ? parseFloat(lpo.taxRate) : priceOf(taxRate);
+  const { subtotal, tax, total } = calculateTotals(items, rate);
+  await lpo.update({ taxRate: rate, subtotal, tax, total });
+  return items;
+};
+
 // ── GET /api/projects/:projectId/lpos ─────────────────────────────────────
 exports.listLPOs = async (req, res, next) => {
   try {
@@ -75,6 +107,8 @@ exports.listLPOs = async (req, res, next) => {
     if (supplierId) where.supplierId = supplierId;
     if (search) where[Op.or] = [{ lpoNo: { [Op.like]: `%${search}%` } }];
 
+    const ctx = await workflowContext(req, req.params.projectId);
+    applyRelevance(where, "lpo", ctx);
     const { count, rows } = await LocalPurchaseOrder.findAndCountAll({
       where,
       include: [
@@ -95,7 +129,7 @@ exports.listLPOs = async (req, res, next) => {
       limit,
       offset,
     });
-    return paginatedResponse(res, rows, count, page, limit);
+    return paginatedResponse(res, await withActions("lpo", rows, ctx), count, page, limit);
   } catch (err) {
     next(err);
   }
@@ -123,7 +157,9 @@ exports.getLPO = async (req, res, next) => {
       ],
     });
     if (!lpo) return errorResponse(res, "LPO not found", 404);
-    return successResponse(res, { lpo });
+    const ctx = await workflowContext(req, req.params.projectId);
+    if (!(await isRelevant("lpo", lpo.id, ctx))) return errorResponse(res, "This LPO is not assigned to you", 403);
+    return successResponse(res, { lpo: (await withActions("lpo", [lpo], ctx))[0] });
   } catch (err) {
     next(err);
   }
@@ -164,8 +200,8 @@ exports.createLPO = async (req, res, next) => {
       description: item.description,
       unit: item.unit || "",
       quantity: parseFloat(item.quantity),
-      unitPrice: parseFloat(item.unitPrice),
-      amount: parseFloat(item.quantity) * parseFloat(item.unitPrice),
+      unitPrice: priceOf(item.unitPrice),
+      amount: parseFloat(item.quantity) * priceOf(item.unitPrice),
       quantityReceived: 0,
       requisitionItemId: item.requisitionItemId || null,
       notes: item.notes || "",
@@ -229,6 +265,7 @@ exports.createFromRequisition = async (req, res, next) => {
 
     const {
       supplierId,
+      activityId,
       unitPrices,
       deliveryDate,
       deliveryAddress,
@@ -240,17 +277,15 @@ exports.createFromRequisition = async (req, res, next) => {
 
     const prices = unitPrices || {};
     const itemsWithAmount = rn.items.map((item, idx) => {
-      const unitPrice = parseFloat(prices[item.id] || 0);
+      const unitPrice = priceOf(prices[item.id] ?? item.unitPrice);
       return {
         serialNo: idx + 1,
         productId: item.productId || null,
         description: item.description,
         unit: item.unit,
         quantity: parseFloat(item.quantityOrdered),
-        unitPrice: parseFloat(prices[item.id] || item.unitPrice || 0),
-        amount:
-          parseFloat(item.quantityOrdered) *
-          parseFloat(prices[item.id] || item.unitPrice || 0),
+        unitPrice,
+        amount: parseFloat(item.quantityOrdered) * unitPrice,
         quantityReceived: 0,
         requisitionItemId: item.id,
         notes: item.notes || "",
@@ -267,6 +302,7 @@ exports.createFromRequisition = async (req, res, next) => {
       lpoNo,
       projectId: req.params.projectId,
       supplierId,
+      activityId: activityId || null,
       requisitionId: rn.id,
       preparedById: req.userId,
       date: new Date().toISOString().split("T")[0],
@@ -333,8 +369,8 @@ exports.updateLPO = async (req, res, next) => {
         description: item.description,
         unit: item.unit || "",
         quantity: parseFloat(item.quantity),
-        unitPrice: parseFloat(item.unitPrice),
-        amount: parseFloat(item.quantity) * parseFloat(item.unitPrice),
+        unitPrice: priceOf(item.unitPrice),
+        amount: parseFloat(item.quantity) * priceOf(item.unitPrice),
         quantityReceived: item.quantityReceived || 0,
         requisitionItemId: item.requisitionItemId || null,
         notes: item.notes || "",
@@ -427,6 +463,42 @@ exports.approveLPO = async (req, res, next) => {
   }
 };
 
+// ── PUT .../prices ─────────────────────────────────────────────────────────
+// Enter / correct unit prices (and VAT) from approval onwards.
+exports.updatePrices = async (req, res, next) => {
+  try {
+    const lpo = await LocalPurchaseOrder.findOne({
+      where: { id: req.params.lpoId, projectId: req.params.projectId },
+    });
+    if (!lpo) return errorResponse(res, "LPO not found", 404);
+    if (!PRICE_EDITABLE.includes(lpo.status))
+      return errorResponse(res, `Prices can't be changed while the LPO is ${lpo.status}`, 400);
+    const before = { subtotal: lpo.subtotal, tax: lpo.tax, total: lpo.total, taxRate: lpo.taxRate };
+    await applyPrices(lpo, req.body.prices || {}, req.body.taxRate);
+    await LPOComment.create({
+      lpoId: lpo.id,
+      userId: req.userId,
+      step: "prices",
+      comment: req.body.comment || `Prices updated — total ${Number(lpo.total).toLocaleString()} ${lpo.currency || "TZS"}.`,
+      isInternal: true,
+    });
+    await audit({
+      userId: req.userId,
+      action: "update_lpo_prices",
+      resource: "lpo",
+      resourceId: lpo.id,
+      oldValues: before,
+      newValues: { subtotal: lpo.subtotal, tax: lpo.tax, total: lpo.total, taxRate: lpo.taxRate },
+      req,
+      projectId: req.params.projectId,
+    });
+    const full = await LocalPurchaseOrder.findByPk(lpo.id, { include: LPO_INCLUDES });
+    return successResponse(res, { lpo: full }, "Prices updated");
+  } catch (err) {
+    next(err);
+  }
+};
+
 // ── POST .../send ──────────────────────────────────────────────────────────
 exports.sendLPO = async (req, res, next) => {
   try {
@@ -436,6 +508,17 @@ exports.sendLPO = async (req, res, next) => {
     if (!lpo) return errorResponse(res, "LPO not found", 404);
     if (lpo.status !== "approved")
       return errorResponse(res, "Only approved LPOs can be sent", 400);
+    // Supplier prices are entered here — check first, so a refused send saves nothing
+    const prices = req.body.prices || {};
+    const current = await LPOItem.findAll({ where: { lpoId: lpo.id }, order: [["serialNo", "ASC"]] });
+    const unpriced = current.filter((i) => !(priceOf(prices[i.id] ?? i.unitPrice) > 0));
+    if (unpriced.length)
+      return errorResponse(
+        res,
+        `Enter the unit price for every item before sending (${unpriced.map((i) => i.description).slice(0, 3).join(", ")}${unpriced.length > 3 ? "…" : ""})`,
+        400,
+      );
+    await applyPrices(lpo, prices, req.body.taxRate);
     await lpo.update({ status: "sent", sentAt: new Date() });
     await LPOComment.create({
       lpoId: lpo.id,
@@ -587,10 +670,17 @@ exports.receiveLPO = async (req, res, next) => {
       include: [{ model: LPOItem, as: 'items' }],
     });
     if (!lpo) return errorResponse(res, 'LPO not found', 404);
-    if (!['sent', 'partial'].includes(lpo.status))
+    // "Send to supplier" can be switched off in Workflow Settings → receive straight after approval
+    const receivable = stepEnabled('lpo', 'send') ? ['sent', 'partial'] : ['approved', 'sent', 'partial'];
+    if (!receivable.includes(lpo.status))
       return errorResponse(res, 'LPO must be sent before receiving', 400);
 
     const { receivedItems, comment } = req.body;
+    // quantityReceived from the client is the CUMULATIVE received amount —
+    // remember what was already received so the store only gets the new delta
+    const previouslyReceived = Object.fromEntries(
+      (lpo.items || []).map((i) => [i.id, parseFloat(i.quantityReceived) || 0]),
+    );
     if (receivedItems?.length) {
       for (const ri of receivedItems) {
         await LPOItem.update(
@@ -635,7 +725,8 @@ exports.receiveLPO = async (req, res, next) => {
       const { Op } = require('sequelize');
 
       for (const item of updatedItems) {
-        const qty = parseFloat(item.quantityReceived) || 0;
+        // only what arrived in THIS delivery (a 2nd partial delivery used to re-add the 1st)
+        const qty = (parseFloat(item.quantityReceived) || 0) - (previouslyReceived[item.id] || 0);
         if (qty <= 0) continue;
 
         const orConditions = [];

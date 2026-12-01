@@ -74,6 +74,7 @@ exports.getDocumentStats = async (req, res, next) => {
     const stats = {
       total: documents.length,
       Contract: documents.filter((d) => d.category === "Contract").length,
+      BOQ: documents.filter((d) => d.category === "BOQ").length,
       Drawing: documents.filter((d) => d.category === "Drawing").length,
       Report: documents.filter((d) => d.category === "Report").length,
       Specification: documents.filter((d) => d.category === "Specification")
@@ -94,10 +95,26 @@ exports.getDocumentStats = async (req, res, next) => {
 // ══════════════════════════════════════════════════════════════
 
 // POST /api/projects/:projectId/documents  (multipart/form-data, field: "file")
+
+// Contract fields arrive as a JSON string (multipart) or an object (JSON body)
+const parseContract = (raw) => {
+  if (raw === undefined) return undefined;
+  if (raw === null || raw === "") return null;
+  if (typeof raw === "object") return raw;
+  try {
+    const v = JSON.parse(raw);
+    return v && typeof v === "object" ? v : null;
+  } catch {
+    return null;
+  }
+};
+
 exports.uploadDocument = async (req, res, next) => {
   try {
     const { projectId } = req.params;
     const { category, reportType, drawingType, title, description, phaseId, status, submittedBy, submittedOn } = req.body;
+    const contractDetails = parseContract(req.body.contractDetails);
+    const boqDetails = parseContract(req.body.boqDetails);
 
     if (!req.file) return errorResponse(res, "File is required", 400);
     if (!category) return errorResponse(res, "Category is required", 400);
@@ -138,6 +155,8 @@ exports.uploadDocument = async (req, res, next) => {
       status: status || "Completed",
       submittedBy: submittedBy || null,
       submittedOn: submittedOn || null,
+      contractDetails: category === "Contract" ? contractDetails || {} : null,
+      boqDetails: category === "BOQ" ? boqDetails || {} : null,
     });
 
     const full = await Document.findByPk(document.id, {
@@ -160,6 +179,8 @@ exports.updateDocument = async (req, res, next) => {
     if (!document) return errorResponse(res, "Document not found", 404);
 
     const { category, reportType, drawingType, title, description, phaseId, status, submittedBy, submittedOn } = req.body;
+    const contractDetails = parseContract(req.body.contractDetails);
+    const boqDetails = parseContract(req.body.boqDetails);
     if (category === "Report" && !reportType && !document.reportType) {
       return errorResponse(
         res,
@@ -188,6 +209,14 @@ exports.updateDocument = async (req, res, next) => {
       status: status ?? document.status,
       submittedBy: submittedBy !== undefined ? (submittedBy || null) : document.submittedBy,
       submittedOn: submittedOn !== undefined ? (submittedOn || null) : document.submittedOn,
+      contractDetails:
+        (category ?? document.category) === "Contract"
+          ? (contractDetails !== undefined ? contractDetails : document.contractDetails)
+          : null,
+      boqDetails:
+        (category ?? document.category) === "BOQ"
+          ? (boqDetails !== undefined ? boqDetails : document.boqDetails)
+          : null,
     });
 
     return successResponse(res, { document }, "Document updated");

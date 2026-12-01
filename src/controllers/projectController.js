@@ -13,9 +13,12 @@ const {
   getPagination,
 } = require("../utils/response");
 const { audit } = require("../utils/audit");
+const { deleteProjectCascade } = require("../utils/deleteProjectCascade");
+const { sequelize } = require("../config/database");
 const { translateToSw } = require("../utils/translate");
 const { Op } = require("sequelize");
-const { raw } = require("express");
+const { visibleProjectIds, detailsMap, projectAccess } = require("../utils/projectAccess");
+const { resolveUserPermissions } = require("../utils/permissionResolver");
 
 // Fills name_sw/description_sw via auto-translate when left blank —
 // never overwrites a value the admin already typed.
@@ -59,6 +62,9 @@ exports.listProjects = async (req, res, next) => {
     const { page, limit, offset } = getPagination(req.query);
     const { status, search } = req.query;
     const where = {};
+    // Mtumiaji asiye na project:view_all anaona projects alizopewa tu
+    const ids = await visibleProjectIds(req.userId);
+    if (ids !== null) where.id = ids.length ? ids : ["00000000-0000-0000-0000-000000000000"];
 
     if (status) where.status = status;
     if (search) {
@@ -76,8 +82,20 @@ exports.listProjects = async (req, res, next) => {
       limit,
       offset,
     });
-console.log("Poroject ",raw)
-    return paginatedResponse(res, rows, count, page, limit);
+    // Kwa kila project: anaweza kufungua maelezo kamili?
+    const details = await detailsMap(req.userId, rows.map((r) => r.id));
+    const list = rows.map((r) => {
+      const p = r.toJSON();
+      if (details.get(r.id) !== false) return { ...p, canViewDetails: true };
+      // Muhtasari tu: bila bajeti, mkataba, mteja wala maelezo ya ndani
+      return {
+        id: p.id, name: p.name, projectCode: p.projectCode, status: p.status, progress: p.progress,
+        location: p.location, startDate: p.startDate, endDate: p.endDate, image: p.image,
+        projectManager: p.projectManager ? { id: p.projectManager.id, firstName: p.projectManager.firstName, lastName: p.projectManager.lastName } : null,
+        createdAt: p.createdAt, restricted: true, canViewDetails: false,
+      };
+    });
+    return paginatedResponse(res, list, count, page, limit);
   } catch (err) {
     next(err);
   }
@@ -90,7 +108,35 @@ exports.getProject = async (req, res, next) => {
       include: PROJECT_INCLUDES,
     });
     if (!project) return errorResponse(res, "Project not found", 404);
-    return successResponse(res, { project });
+    const access = req.projectAccess || (await projectAccess(req.userId, project.id));
+    if (!access.canSee) return errorResponse(res, "Project not found", 404);
+    if (!access.canDetails) {
+      // Muhtasari tu — bila fedha, mkataba, mteja wala maelezo ya ndani
+      const p = project.toJSON();
+      const pm = p.projectManager;
+      return successResponse(res, {
+        project: {
+          id: p.id,
+          name: p.name,
+          projectCode: p.projectCode,
+          status: p.status,
+          progress: p.progress,
+          location: p.location,
+          startDate: p.startDate,
+          endDate: p.endDate,
+          image: p.image || p.coverImage || null,
+          projectManager: pm ? { id: pm.id, firstName: pm.firstName, lastName: pm.lastName, jobTitle: pm.jobTitle } : null,
+          restricted: true,
+          canViewDetails: false,
+        },
+        permissions: Array.from(await resolveUserPermissions(req.userId, project.id)),
+      });
+    }
+    // Ruhusa za mtumiaji NDANI ya project hii (role ya project + grant/deny binafsi) — UI inazitumia
+    return successResponse(res, {
+      project: { ...project.toJSON(), canViewDetails: true },
+      permissions: Array.from(await resolveUserPermissions(req.userId, project.id)),
+    });
   } catch (err) {
     next(err);
   }
@@ -168,7 +214,8 @@ exports.getProjectOverview = async (req, res, next) => {
       .filter(l => l.status !== "cancelled")
       .reduce((s, l) => s + parseFloat(l.total || l.subtotal || 0), 0);
 
-    const actualPaid = totalPaidVal + totalExpensesVal + parseFloat(paidInvoicesTotal);
+    const otherPaidVal = await require("./otherPaymentController").sumOther({ projectId: project.id });
+    const actualPaid = totalPaidVal + totalExpensesVal + parseFloat(paidInvoicesTotal) + otherPaidVal;
     const materialSpent = totalExpensesVal + parseFloat(paidInvoicesTotal);
     const finalBudget = totalBudgetVal > 0 ? totalBudgetVal : parseFloat(project.totalBudget || project.budget || 0);
 
@@ -253,15 +300,19 @@ exports.deleteProject = async (req, res, next) => {
   try {
     const project = await Project.findByPk(req.params.projectId);
     if (!project) return errorResponse(res, "Project not found", 404);
-    await project.destroy();
+    // the project AND everything that belongs to it (activities, budgets,
+    // payments, LPOs, documents…) in one transaction — a plain destroy() was
+    // blocked by those records. Letters, audit log and store history stay.
+    const removed = await sequelize.transaction((t) => deleteProjectCascade(project.id, t));
     await audit({
       userId: req.userId,
       action: "delete_project",
       resource: "project",
       resourceId: req.params.projectId,
+      oldValues: { name: project.name, projectCode: project.projectCode, removed },
       req,
     });
-    return successResponse(res, null, "Project deleted");
+    return successResponse(res, { removed }, `Project "${project.name}" deleted`);
   } catch (err) {
     next(err);
   }

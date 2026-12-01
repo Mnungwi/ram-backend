@@ -1,7 +1,11 @@
 const fs = require("fs");
+const { htmlToPdf } = require("../utils/htmlToPdf");
+const { signLetterViewToken, withViewTokens } = require("../utils/letterViewToken");
+const { workflowContext, applyRelevance, withActions, allowedActions } = require("../utils/workflow");
 const path = require("path");
 const PDFDocument = require("pdfkit");
-const { LETTERS_DIR, DOCUMENTS_DIR, MEDIA_DIR, UPLOADS_ROOT } = require("../config/uploadPaths");
+const { LETTERS_DIR, DOCUMENTS_DIR, MEDIA_DIR, UPLOADS_ROOT, ATTACHMENTS_DIR } = require("../config/uploadPaths");
+const { Attachment } = require("../models/attachment.model");
 const { OfficialLetter, LetterComment } = require("../models/letter.model");
 const { Document } = require("../models/document.model");
 const { User, Stakeholder, Project } = require("../models/index");
@@ -14,7 +18,9 @@ const {
   getPagination,
 } = require("../utils/response");
 const { audit } = require("../utils/audit");
-const { notifyUsersWithPermission } = require("../utils/notify");
+const { notifyUsersWithPermission, createNotification } = require("../utils/notify");
+const { resolveUserPermissions } = require("../utils/permissionResolver");
+const { isDelegatedLetter } = require("../utils/workflow");
 const { Op } = require("sequelize");
 
 // The Letters PDF/preview letterhead used to be 100% hardcoded to a fake
@@ -54,15 +60,16 @@ const FONT_PRESETS = {
 // without touching code. Watermark defaults to OFF until an admin turns it
 // on, so existing letters render unchanged until configured.
 function buildLetterheadDict(dict) {
-  const name = dict.site_title || "United Ram Construction Company Limited";
+  // No company details are hardcoded — everything comes from website_settings
+  const name = dict.site_title || dict.about_company_name || "Company";
   const fontKey = dict.letter_font_family === "sans" ? "sans" : "serif";
   const accentColor = dict.letter_accent_color || "#1a56db";
   return {
     name,
     logo: dict.site_logo || null,
-    address: dict.contact_address || "Mbweni, Zanzibar, Tanzania",
-    phone: dict.contact_phone || "+255 777 412 337",
-    email: dict.contact_email || "info@unitedram.com",
+    address: dict.contact_address || "",
+    phone: dict.contact_phone || "",
+    email: dict.contact_email || "",
     accentColor,
     fontFamily: fontKey,
     fontCss: FONT_PRESETS[fontKey].css,
@@ -301,6 +308,73 @@ function buildFooterHtml(branding) {
   return `<div style="margin-top:35px; padding-top:10px; border-top:1px solid #e5e7eb; font-size:10px; color:#9ca3af; text-align:center; position:relative; z-index:1;">${branding.footerText}</div>`;
 }
 
+const PDF_MERGEABLE = [".pdf", ".jpg", ".jpeg", ".png"];
+
+/**
+ * Files merged into the downloaded letter PDF, in order:
+ *   1. the letter's own attachments
+ *   2. the dispatched copies (signed/stamped copy, courier slip,
+ *      acknowledgement — generic attachments, entityType "letter_dispatch")
+ * Only PDF / JPG / PNG can be merged; anything else is returned in `other`.
+ */
+async function letterPdfFiles(letter, attachmentsList) {
+  const files = [], other = [];
+  for (const att of attachmentsList || []) {
+    const filePath = att.filePath || att.fileName;
+    const name = att.fileName || att.title || filePath;
+    const ext = path.extname(att.fileName || filePath || "").toLowerCase();
+    const fullPath = resolveAttachmentPath(filePath);
+    if (fullPath && PDF_MERGEABLE.includes(ext)) files.push({ ext, fullPath, name });
+    else other.push(name);
+  }
+  const dispatched = await Attachment.findAll({
+    where: { entityType: "letter_dispatch", entityId: letter.id },
+    order: [["createdAt", "ASC"]],
+  }).catch(() => []);
+  for (const a of dispatched) {
+    const ext = path.extname(a.fileName || a.storedName || "").toLowerCase();
+    const fullPath = path.join(ATTACHMENTS_DIR, path.basename(a.storedName));
+    if (PDF_MERGEABLE.includes(ext) && fs.existsSync(fullPath)) files.push({ ext, fullPath, name: a.fileName });
+    else other.push(a.fileName);
+  }
+  return { files, other };
+}
+
+/**
+ * Append files (from letterPdfFiles) after the letter pages, directly — no
+ * cover or separator pages:
+ *   • PDF       → all its pages, as they are
+ *   • JPG / PNG → one A4 page each, image fitted & centred
+ * A broken/encrypted file is skipped instead of failing the download.
+ */
+async function appendFilesToPdf(letterPdf, files) {
+  if (!files.length) return letterPdf;
+  // @cantoo/pdf-lib (pdf-lib fork) can DECRYPT: many PDFs are "protected"
+  // (owner password, no open password). Plain pdf-lib copies their still-
+  // encrypted content → the merged pages came out blank.
+  const { PDFDocument: PDFLibDoc } = require("@cantoo/pdf-lib");
+  const merged = await PDFLibDoc.load(letterPdf);
+  const A4 = [595.28, 841.89], MARGIN = 36;
+  for (const f of files) {
+    try {
+      const bytes = fs.readFileSync(f.fullPath);
+      if (f.ext === ".pdf") {
+        const src = await PDFLibDoc.load(bytes, { password: "" });
+        if (src.isEncrypted) throw new Error("PDF needs a password to open");
+        (await merged.copyPages(src, src.getPageIndices())).forEach((pg) => merged.addPage(pg));
+      } else {
+        const img = f.ext === ".png" ? await merged.embedPng(bytes) : await merged.embedJpg(bytes);
+        const page = merged.addPage(A4);
+        const { width, height } = img.scaleToFit(A4[0] - 2 * MARGIN, A4[1] - 2 * MARGIN);
+        page.drawImage(img, { x: (A4[0] - width) / 2, y: (A4[1] - height) / 2, width, height });
+      }
+    } catch (err) {
+      console.error(`Letter PDF: attachment ${f.name} skipped —`, err.message);
+    }
+  }
+  return Buffer.from(await merged.save());
+}
+
 function resolveAttachmentPath(filePath) {
   if (!filePath) return null;
   let fullPath = path.join(LETTERS_DIR, filePath);
@@ -504,7 +578,7 @@ async function processLetterAttachments(reqFiles, reqFile, bodyAttachments, proj
 
 const USER_INCLUDES = [
   { model: User, as: "createdBy", attributes: ["id", "firstName", "lastName"] },
-  { model: User, as: "approvedBy", attributes: ["id", "firstName", "lastName"] },
+  { model: User, as: "approvedBy", attributes: ["id", "firstName", "lastName", "signatureImage"] },
   { model: User, as: "sentBy", attributes: ["id", "firstName", "lastName"] },
   { model: User, as: "sender", attributes: ["id", "firstName", "lastName", "email", "jobTitle", "department", "signatureImage"] },
   { model: Stakeholder, as: "recipient", attributes: ["id", "name", "organization", "jobTitle", "email", "phone"] },
@@ -601,6 +675,10 @@ exports.listLetters = async (req, res, next) => {
       ];
     }
 
+    // only letters I wrote, signed, sent, was forwarded / commented on, or that
+    // wait for my step; finished (Sent/Archived) letters for letter:view holders
+    const ctx = await workflowContext(req, targetProjectId || null);
+    applyRelevance(where, "letter", ctx);
     const { count, rows } = await OfficialLetter.findAndCountAll({
       where,
       include: USER_INCLUDES,
@@ -609,7 +687,7 @@ exports.listLetters = async (req, res, next) => {
       offset,
     });
 
-    return paginatedResponse(res, rows, count, page, limit);
+    return paginatedResponse(res, withViewTokens(await withActions("letter", rows, ctx), req.userId), count, page, limit);
   } catch (err) {
     next(err);
   }
@@ -699,7 +777,132 @@ const formatLetterResponse = async (letter) => {
     }
   }
   letterData.ccRecipients = ccRecipients;
+
+  // Names for follow-up / dispatch actors
+  const ids = [letterData.actionTakenById, letterData.dispatchRecordedById].filter(Boolean);
+  if (ids.length) {
+    const users = await User.findAll({ where: { id: ids }, attributes: ["id", "firstName", "lastName"] });
+    const nameOf = (id) => {
+      const u = users.find((x) => x.id === id);
+      return u ? `${u.firstName || ""} ${u.lastName || ""}`.trim() : null;
+    };
+    letterData.actionTakenByName = nameOf(letterData.actionTakenById);
+    letterData.dispatchRecordedByName = nameOf(letterData.dispatchRecordedById);
+  }
+  // Days past the due date while follow-up is still pending (for badges)
+  if (letterData.followUpStatus === "pending" && letterData.dueDate) {
+    const days = Math.floor((Date.now() - new Date(letterData.dueDate + "T23:59:59").getTime()) / 86400000) + 1;
+    letterData.overdueDays = days > 0 ? days : 0;
+  }
   return letterData;
+};
+
+/**
+ * Keeps the follow-up fields consistent when priority / due date change:
+ * only urgent letters have a due date; a new due date restarts the alerts.
+ */
+function applyFollowUpRules(letter, updateData) {
+  const priority = updateData.priority || letter.priority;
+  if (priority !== "urgent") {
+    updateData.dueDate = null;
+    if (letter.followUpStatus === "pending") updateData.followUpStatus = "none";
+    return;
+  }
+  if (updateData.dueDate === "" || updateData.dueDate === "null") updateData.dueDate = null;
+  const due = updateData.dueDate !== undefined ? updateData.dueDate : letter.dueDate;
+  if (!due) {
+    if (letter.followUpStatus === "pending") updateData.followUpStatus = "none";
+    return;
+  }
+  if (updateData.dueDate !== undefined && updateData.dueDate !== letter.dueDate) {
+    updateData.followUpAlertedAt = null; // new deadline → alert again when it passes
+  }
+  if (letter.followUpStatus !== "done") updateData.followUpStatus = "pending";
+}
+
+// PUT /api/letters/:letterId/follow-up  { dueDate }  — set / extend the due date (any status, incl. Sent)
+exports.setFollowUp = async (req, res, next) => {
+  try {
+    const letter = await OfficialLetter.findByPk(req.params.letterId);
+    if (!letter) return errorResponse(res, "Letter not found", 404);
+    const dueDate = req.body.dueDate || null;
+    const updateData = { dueDate };
+    if (dueDate && letter.priority !== "urgent") updateData.priority = "urgent";
+    applyFollowUpRules(letter, updateData);
+    await letter.update(updateData);
+    await LetterComment.create({
+      letterId: letter.id,
+      userId: req.userId,
+      type: "note",
+      comment: dueDate ? `Follow-up due date set to ${dueDate}.` : "Follow-up due date removed.",
+    });
+    const full = await OfficialLetter.findByPk(letter.id, { include: USER_INCLUDES });
+    return successResponse(res, { letter: await formatLetterResponse(full) }, "Follow-up updated");
+  } catch (err) {
+    next(err);
+  }
+};
+
+// POST /api/letters/:letterId/action-taken  { note }  — stops the follow-up alerts
+exports.markActionTaken = async (req, res, next) => {
+  try {
+    const letter = await OfficialLetter.findByPk(req.params.letterId);
+    if (!letter) return errorResponse(res, "Letter not found", 404);
+    const note = String(req.body.note || "").trim();
+    if (!note) return errorResponse(res, "Describe the action taken (e.g. IPC paid on …, reply received …)", 400);
+    await letter.update({ followUpStatus: "done", actionTakenAt: new Date(), actionTakenById: req.userId, actionNote: note });
+    await LetterComment.create({ letterId: letter.id, userId: req.userId, type: "note", comment: `Action taken: ${note}` });
+    await require("../services/letterFollowUp").closeFollowUpEvent(letter, req.userId, note);
+    const full = await OfficialLetter.findByPk(letter.id, { include: USER_INCLUDES });
+    return successResponse(res, { letter: await formatLetterResponse(full) }, "Action recorded — follow-up closed");
+  } catch (err) {
+    next(err);
+  }
+};
+
+// POST /api/letters/:letterId/reopen-follow-up — action turned out not to be enough
+exports.reopenFollowUp = async (req, res, next) => {
+  try {
+    const letter = await OfficialLetter.findByPk(req.params.letterId);
+    if (!letter) return errorResponse(res, "Letter not found", 404);
+    if (!letter.dueDate) return errorResponse(res, "Set a due date first", 400);
+    await letter.update({ followUpStatus: "pending", actionTakenAt: null, actionTakenById: null, actionNote: null, followUpAlertedAt: null });
+    await LetterComment.create({ letterId: letter.id, userId: req.userId, type: "note", comment: `Follow-up reopened${req.body.reason ? `: ${req.body.reason}` : ""}.` });
+    const full = await OfficialLetter.findByPk(letter.id, { include: USER_INCLUDES });
+    return successResponse(res, { letter: await formatLetterResponse(full) }, "Follow-up reopened");
+  } catch (err) {
+    next(err);
+  }
+};
+
+// PUT /api/letters/:letterId/dispatch  { dispatchedAt, dispatchMethod, dispatchReceivedBy, dispatchNote }
+// Recorded after the letter has left the office; the dispatched copy is uploaded as
+// an attachment (entityType "letter_dispatch").
+exports.recordDispatch = async (req, res, next) => {
+  try {
+    const letter = await OfficialLetter.findByPk(req.params.letterId);
+    if (!letter) return errorResponse(res, "Letter not found", 404);
+    const { dispatchedAt, dispatchMethod, dispatchReceivedBy, dispatchNote } = req.body || {};
+    await letter.update({
+      dispatchedAt: dispatchedAt || null,
+      dispatchMethod: dispatchMethod || null,
+      dispatchReceivedBy: dispatchReceivedBy || null,
+      dispatchNote: dispatchNote || null,
+      dispatchRecordedById: req.userId,
+    });
+    if (dispatchedAt) {
+      await LetterComment.create({
+        letterId: letter.id,
+        userId: req.userId,
+        type: "note",
+        comment: `Dispatched ${dispatchedAt}${dispatchMethod ? ` by ${dispatchMethod}` : ""}${dispatchReceivedBy ? `, received by ${dispatchReceivedBy}` : ""}.`,
+      });
+    }
+    const full = await OfficialLetter.findByPk(letter.id, { include: USER_INCLUDES });
+    return successResponse(res, { letter: await formatLetterResponse(full) }, "Dispatch details saved");
+  } catch (err) {
+    next(err);
+  }
 };
 
 // GET /api/letters/:letterId
@@ -708,6 +911,9 @@ exports.getLetter = async (req, res, next) => {
     const letter = await OfficialLetter.findByPk(req.params.letterId, { include: DETAIL_INCLUDES });
     if (!letter) return errorResponse(res, "Letter not found", 404);
     const letterData = await formatLetterResponse(letter);
+    const ctx = req.workflowCtx || (await workflowContext(req, letter.projectId));
+    letterData.myActions = allowedActions("letter", letter, ctx);
+    letterData.viewToken = signLetterViewToken(req.userId, letter.id); // for the preview <iframe> / attachment links
     return successResponse(res, { letter: letterData });
   } catch (err) {
     next(err);
@@ -787,11 +993,17 @@ exports.createLetter = async (req, res, next) => {
       letterNo = await generateLetterNo(projectId);
     }
 
+    // Urgent letters carry a due date for follow-up
+    const isUrgent = (priority || "normal") === "urgent";
+    const dueDate = isUrgent && req.body.dueDate ? req.body.dueDate : null;
+
     const letter = await OfficialLetter.create({
       projectId: projectId || null,
       type: type || "outgoing",
       letterDate: letterDate || new Date(),
       priority: priority || "normal",
+      dueDate,
+      followUpStatus: dueDate ? "pending" : "none",
       senderId: senderId || req.userId || null,
       recipientId: recipientId || null,
       letterNo,
@@ -897,6 +1109,8 @@ exports.updateLetter = async (req, res, next) => {
       }
     }
 
+    applyFollowUpRules(letter, updateData);
+
     await letter.update(updateData);
     const full = await OfficialLetter.findByPk(letter.id, { include: USER_INCLUDES });
     const letterData = await formatLetterResponse(full);
@@ -969,6 +1183,15 @@ exports.submitLetter = async (req, res, next) => {
     if (letter.status !== "Draft") return errorResponse(res, "Only draft letters can be submitted", 400);
 
     await letter.update({ status: "Pending Approval" });
+
+    // tell whoever must sign it (the named sender for a letter written on his
+    // behalf, otherwise everyone who can sign letters) — best-effort
+    notifySigners(letter, {
+      type: "letter_pending_approval",
+      title: "Letter waiting for approval",
+      message: `"${letter.subject}" (${letter.letterNo || "no ref"}) was submitted and is waiting for a signature.`,
+    }, req.userId).catch(() => {});
+
     return successResponse(res, { letter }, "Letter submitted for approval");
   } catch (err) {
     next(err);
@@ -997,6 +1220,21 @@ exports.approveLetter = async (req, res, next) => {
       await LetterComment.create({ letterId: letter.id, userId: req.userId, type: "sign", comment: note.trim() });
     }
 
+    // the writer learns his letter is signed and can now be sent
+    if (letter.createdById && letter.createdById !== req.userId) {
+      const signer = await User.findByPk(req.userId, { attributes: ["firstName", "lastName"] });
+      createNotification({
+        userId: letter.createdById,
+        type: "letter_signed",
+        title: "Your letter was signed",
+        message: `"${letter.subject}" (${letter.letterNo || "no ref"}) was signed by ${signer ? `${signer.firstName} ${signer.lastName}` : "an approver"}${note && note.trim() ? ` — "${note.trim()}"` : ""}.`,
+        link: `/letters/${letter.id}`,
+        entityType: "letter",
+        entityId: letter.id,
+        createdById: req.userId,
+      }).catch(() => {});
+    }
+
     await audit({
       userId: req.userId,
       action: "sign",
@@ -1009,6 +1247,49 @@ exports.approveLetter = async (req, res, next) => {
     });
 
     return successResponse(res, { letter }, "Letter signed successfully");
+  } catch (err) {
+    next(err);
+  }
+};
+
+// Can this user sign this letter? (letter:approve in the letter's project scope;
+// admins always — the permission resolver grants them every workflow permission)
+async function canSignLetter(userId, letter) {
+  // written "Signing As" someone → only that person may sign it
+  if (isDelegatedLetter(letter)) return String(letter.senderId) === String(userId);
+  const perms = await resolveUserPermissions(userId, letter.projectId || null);
+  return perms.has("letter:approve");
+}
+
+/** In-app notification to every active user who can sign this letter (except `excludeUserId`) */
+async function notifySigners(letter, payload, excludeUserId) {
+  const users = await User.findAll({ where: { isActive: true }, attributes: ["id"] });
+  for (const u of users) {
+    if (u.id === excludeUserId) continue;
+    if (await canSignLetter(u.id, letter)) {
+      await createNotification({ ...payload, userId: u.id, link: `/letters/${letter.id}`, entityType: "letter", entityId: letter.id, createdById: excludeUserId });
+    }
+  }
+}
+
+// GET /api/letters/:letterId/signers — the people this letter can be forwarded to:
+// active users allowed to sign it (not the current user)
+exports.listSigners = async (req, res, next) => {
+  try {
+    const letter = req.workflowDoc || (await OfficialLetter.findByPk(req.params.letterId));
+    if (!letter) return errorResponse(res, "Letter not found", 404);
+    const users = await User.findAll({
+      where: { isActive: true },
+      attributes: ["id", "firstName", "lastName", "jobTitle", "email"],
+      order: [["firstName", "ASC"], ["lastName", "ASC"]],
+    });
+    const signers = [];
+    const hidden = await require("../utils/systemAdmin").hiddenUserIds(req.userId);
+    for (const u of users) {
+      if (u.id === req.userId || hidden.includes(u.id)) continue;
+      if (await canSignLetter(u.id, letter)) signers.push(u);
+    }
+    return successResponse(res, { signers });
   } catch (err) {
     next(err);
   }
@@ -1027,7 +1308,11 @@ exports.forwardLetter = async (req, res, next) => {
     if (!userId) return errorResponse(res, "Please choose who to forward this letter to", 400);
 
     const signer = await User.findByPk(userId);
-    if (!signer) return errorResponse(res, "Selected user was not found", 404);
+    if (!signer || !signer.isActive) return errorResponse(res, "Selected user was not found", 404);
+    if (signer.id === req.userId) return errorResponse(res, "Choose someone else — you cannot forward a letter to yourself", 400);
+    // forwarding to someone without the right to sign would leave the letter stuck
+    if (!(await canSignLetter(signer.id, letter)))
+      return errorResponse(res, `${signer.firstName} ${signer.lastName} is not allowed to sign letters — choose someone with signing rights`, 400);
 
     await letter.update({
       status: "Pending Signature",
@@ -1052,6 +1337,18 @@ exports.forwardLetter = async (req, res, next) => {
       req,
       projectId: letter.projectId,
     });
+
+    const forwarder = await User.findByPk(req.userId, { attributes: ["firstName", "lastName"] });
+    createNotification({
+      userId: signer.id,
+      type: "letter_forwarded",
+      title: "Letter waiting for your signature",
+      message: `${forwarder ? `${forwarder.firstName} ${forwarder.lastName}` : "Someone"} forwarded "${letter.subject}" (${letter.letterNo || "no ref"}) to you for signature${note && note.trim() ? ` — "${note.trim()}"` : ""}.`,
+      link: `/letters/${letter.id}`,
+      entityType: "letter",
+      entityId: letter.id,
+      createdById: req.userId,
+    }).catch(() => {});
 
     return successResponse(res, { letter }, `Letter forwarded to ${signer.firstName} ${signer.lastName} for signature`);
   } catch (err) {
@@ -1184,6 +1481,8 @@ exports.getInboxLetters = async (req, res, next) => {
     const where = { status: { [Op.ne]: "Draft" } };
     if (projectId) where.projectId = projectId;
 
+    const ctx = await workflowContext(req, projectId || null);
+    applyRelevance(where, "letter", ctx);
     const { count, rows } = await OfficialLetter.findAndCountAll({
       where,
       include: USER_INCLUDES,
@@ -1192,7 +1491,7 @@ exports.getInboxLetters = async (req, res, next) => {
       offset,
     });
 
-    return paginatedResponse(res, rows, count, page, limit);
+    return paginatedResponse(res, withViewTokens(await withActions("letter", rows, ctx), req.userId), count, page, limit);
   } catch (err) {
     next(err);
   }
@@ -1205,7 +1504,8 @@ exports.getLetterStats = async (req, res, next) => {
     const where = {};
     if (projectId) where.projectId = projectId;
 
-    const letters = await OfficialLetter.findAll({ where, attributes: ["status"] });
+    applyRelevance(where, "letter", await workflowContext(req, projectId || null));
+    const letters = await OfficialLetter.findAll({ where, attributes: ["status", "type"] });
 
     const stats = {
       total: letters.length,
@@ -1243,9 +1543,47 @@ const stripHtml = (html) => {
 // no delegation happened), or someone composed it "Signing As" them and
 // they've since actually approved it (Approved status + approvedBy IS the
 // designated sender) — never just because a secretary picked their name.
+/**
+ * "Prepared on behalf of X by Y — awaiting their signature": an internal
+ * note shown only while a letter written for someone else is still waiting
+ * for that person. Once they sign, it is their letter — the note is gone
+ * (who drafted it stays in the letter's history).
+ */
+function showPreparedOnBehalfNote(letter) {
+  return !!(letter.createdBy && letter.senderId && letter.createdById !== letter.senderId
+    && !letterApprovalIsConsistent(letter));
+}
+
+/**
+ * "✓ Digitally signed by X on <date>": printed only when the letter is
+ * signed but there is NO handwritten-signature image to show — the image
+ * itself is the signature, so the text line would just repeat it.
+ */
+function showDigitalSignatureNote(letter) {
+  return !!(letter.approvedById && letter.approvedBy && letterApprovalIsConsistent(letter)
+    && !signatureImageToShow(letter));
+}
+
 function letterHasVisibleSignature(letter) {
-  if (!letter.sender?.signatureImage) return false;
-  return letterApprovalIsConsistent(letter);
+  return !!signatureImageToShow(letter);
+}
+
+/**
+ * The handwritten-signature image printed above the name — only once the
+ * letter is actually SIGNED, and only the signer's own:
+ *   • a named sender (a system user, incl. "Signing As") → that person's
+ *     signature, after HE signed it (never on a draft, never by someone else)
+ *   • no named sender (company / typed "From") → the signature of whoever
+ *     approved it on the company's behalf
+ * Returns the stored path (/uploads/…) or null.
+ */
+function signatureImageToShow(letter) {
+  if (!letter || !letter.approvedById || !letterApprovalIsConsistent(letter)) return null;
+  if (!["Approved", "Sent", "Archived"].includes(letter.status)) return null;
+  if (letter.senderId) {
+    return letter.approvedById === letter.senderId ? letter.sender?.signatureImage || null : null;
+  }
+  return letter.approvedBy?.signatureImage || null;
 }
 
 // True when whoever is recorded as having approved/signed the letter is
@@ -1262,7 +1600,15 @@ function letterApprovalIsConsistent(letter) {
   return !!(letter.status === "Approved" && letter.approvedById && letter.approvedById === letter.senderId);
 }
 
-async function buildLetterHtml(letter) {
+/**
+ * The letter as HTML — the single layout used by the on-screen preview AND
+ * the downloaded PDF (rendered from this same HTML).
+ * opts.viewToken: appended to attachment URLs (they load inside the preview
+ *                 <iframe>, which carries no login header)
+ * opts.forPdf:    A4 print layout (no card shadow / centring; attachments
+ *                 listed by name instead of embedded viewers)
+ */
+async function buildLetterHtml(letter, opts = {}) {
   const branding = await getCompanyBranding();
 
   // Resolve Sender Details
@@ -1315,11 +1661,21 @@ async function buildLetterHtml(letter) {
   const attachmentsList = formatted?.attachments || [];
 
   let attachmentsHtml = "";
-  if (attachmentsList.length > 0) {
+  if (opts.forPdf) {
+    // PDF/images are merged straight after the letter (appendFilesToPdf);
+    // only what cannot be merged is named, so nothing silently disappears
+    const notMerged = (opts.notMerged || []);
+    if (notMerged.length) {
+      attachmentsHtml = `
+      <div style="margin-top: 14px; padding-top: 8px; border-top: 1px solid #e5e7eb; font-size: 12px; color: #4b5563;">
+        <strong style="color:#111827;">Enclosures:</strong> ${notMerged.join(", ")}
+      </div>`;
+    }
+  } else if (attachmentsList.length > 0) {
     const itemsHtml = attachmentsList.map((att, idx) => {
       const fileName = att.fileName || att.title || "Attachment";
       const ext = path.extname(fileName).toLowerCase();
-      const fileUrl = `/api/letters/${letter.id}/attachment/file?index=${idx}&file=${encodeURIComponent(att.filePath || fileName)}`;
+      const fileUrl = `/api/letters/${letter.id}/attachment/file?index=${idx}&file=${encodeURIComponent(att.filePath || fileName)}${opts.viewToken ? `&vt=${encodeURIComponent(opts.viewToken)}` : ""}`;
       let previewTag = "";
       if ([".jpg", ".jpeg", ".png", ".gif", ".webp"].includes(ext)) {
         previewTag = `<div style="margin-top:10px;"><img src="${fileUrl}" style="max-width:100%; height:auto; border:1px solid #e5e7eb; border-radius:6px; box-shadow:0 1px 3px rgba(0,0,0,0.1);" /></div>`;
@@ -1358,9 +1714,11 @@ async function buildLetterHtml(letter) {
     : "1px solid #e5e7eb";
 
   return `
-    <div style="position:relative; overflow:hidden; font-family: ${branding.fontCss}; max-width: 800px; margin: 0 auto; padding: 40px; border: ${borderCss}; background: #fff; box-shadow: 0 4px 6px -1px rgba(0,0,0,0.1); color: #111827;">
+    <div style="position:relative; overflow:hidden; font-family: ${branding.fontCss}; ${opts.forPdf
+      ? `box-sizing: border-box; min-height: 296mm; /* 1mm short of A4: rounding must never push the footer onto a blank 2nd page */ padding: 16mm 15mm 14mm; border: ${branding.borderEnabled ? borderCss : "none"}; display: flex; flex-direction: column;`
+      : `max-width: 800px; margin: 0 auto; padding: 40px; border: ${borderCss}; box-shadow: 0 4px 6px -1px rgba(0,0,0,0.1);`} background: #fff; color: #111827;">
       ${watermarkHtml}
-      <div style="position:relative; z-index:1;">
+      <div style="position:relative; z-index:1;${opts.forPdf ? " flex: 1; display: flex; flex-direction: column;" : ""}">
       <!-- LETTERHEAD — real, DB-driven company branding & format (Letters > Letter Template admin page), not a hardcoded placeholder company -->
       <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 3px solid ${branding.accentColor}; padding-bottom: 15px; margin-bottom: 25px;">
         <div style="display:flex; align-items:center; gap:12px;">
@@ -1392,21 +1750,21 @@ async function buildLetterHtml(letter) {
         ${letter.subTitle ? `<div style="font-size: 12px; font-weight: bold; color: #4b5563; margin-top: 5px; text-transform: uppercase;">${letter.subTitle}</div>` : ""}
       </div>
       <!-- BODY -->
-      <div style="line-height: 1.6; font-size: 14px; margin-bottom: 40px; color: #111827;">${letter.body}</div>
+      <div style="line-height: 1.6; font-size: 14px; margin-bottom: ${opts.forPdf ? "16px" : "40px"}; color: #111827;">${letter.body}</div>
       <!-- SIGN-OFF (+ optional company stamp/seal beside it) -->
-      <div style="margin-top: 40px; font-size: 14px; display:flex; justify-content:space-between; align-items:flex-end; gap:20px;">
+      <div style="margin-top: ${opts.forPdf ? "16px" : "40px"}; font-size: 14px; display:flex; justify-content:space-between; align-items:flex-end; gap:20px; break-inside: avoid;">
         <div>
           <div style="margin-bottom: ${letterHasVisibleSignature(letter) ? "8px" : "35px"};">${branding.signOffText}</div>
-          ${letterHasVisibleSignature(letter) ? `<div style="margin-bottom:6px;"><img src="${letter.sender.signatureImage}" style="height:50px; object-fit:contain;" /></div>` : ""}
+          ${letterHasVisibleSignature(letter) ? `<div style="margin-bottom:6px;"><img src="${signatureImageToShow(letter)}" style="height:50px; object-fit:contain;" /></div>` : ""}
           <div style="font-weight: bold; text-decoration: underline; min-width: 180px; display: inline-block;">${senderName}</div>
           ${senderPosition ? `<div style="color:#4b5563;font-size:12px;">${senderPosition}</div>` : ""}
           ${senderOrganization ? `<div style="color:#4b5563;font-size:12px;">${senderOrganization}</div>` : ""}
-          ${letter.createdBy && letter.senderId && letter.createdById !== letter.senderId ? `
+          ${showPreparedOnBehalfNote(letter) ? `
             <div style="margin-top:6px; font-size:10px; color:#9ca3af; font-style:italic;">
-              Prepared on behalf of ${senderName} by ${letter.createdBy.firstName} ${letter.createdBy.lastName}${!letterApprovalIsConsistent(letter) ? " — awaiting their signature" : ""}
+              Prepared on behalf of ${senderName} by ${letter.createdBy.firstName} ${letter.createdBy.lastName} — awaiting their signature
             </div>
           ` : ""}
-          ${letter.approvedById && letter.approvedBy && letterApprovalIsConsistent(letter) ? `
+          ${showDigitalSignatureNote(letter) ? `
             <div style="margin-top:10px; font-size:11px; color:#059669; font-style:italic;">
               ✓ Digitally signed by ${letter.approvedBy.firstName} ${letter.approvedBy.lastName} on ${new Date(letter.approvedAt).toLocaleDateString("en-GB", { day: "2-digit", month: "long", year: "numeric" })}
             </div>
@@ -1422,7 +1780,7 @@ async function buildLetterHtml(letter) {
       }
       <!-- Attachments -->
       ${attachmentsHtml}
-      ${footerHtml}
+      ${opts.forPdf ? `<div style="margin-top: auto; padding-top: 4px;">${footerHtml}</div>` : footerHtml}
       </div>
     </div>
   `;
@@ -1436,7 +1794,8 @@ exports.previewLetter = async (req, res, next) => {
     if (!letter) return res.status(404).send("<h3>Letter not found</h3>");
 
     res.set("Content-Type", "text/html");
-    res.send(await buildLetterHtml(letter));
+    const viewToken = req.query.vt || signLetterViewToken(req.userId, letter.id);
+    res.send(await buildLetterHtml(letter, { viewToken }));
   } catch (err) {
     next(err);
   }
@@ -1447,6 +1806,28 @@ exports.downloadLetterPdf = async (req, res, next) => {
   try {
     const letter = await OfficialLetter.findByPk(req.params.letterId, { include: USER_INCLUDES });
     if (!letter) return errorResponse(res, "Letter not found", 404);
+
+    // Same document as the preview: render the preview HTML with headless
+    // Chrome. Falls back to the PDFKit drawing below when no browser exists
+    // on this server.
+    const { files: mergeFiles, other: notMerged } = await letterPdfFiles(letter, (await formatLetterResponse(letter))?.attachments);
+    const pdfHtml = await buildLetterHtml(letter, { forPdf: true, notMerged, viewToken: signLetterViewToken(req.userId, letter.id) });
+    // images (/uploads/…) are fetched by the browser on THIS server → internal address
+    const origin = `http://127.0.0.1:${process.env.PORT || 3000}`;
+    const pdfBuffer = await htmlToPdf(`<!DOCTYPE html><html><head><meta charset="utf-8"><base href="${origin}/">
+      <style>@page { size: A4; margin: 0 } html, body { margin: 0; padding: 0; background: #fff; }
+      * { -webkit-print-color-adjust: exact; print-color-adjust: exact; } img { max-width: 100%; }
+      /* long lines (code pasted from an editor keeps white-space:pre inline) must wrap on A4 */
+      pre, code, [style*="white-space:pre"], [style*="white-space: pre"] { white-space: pre-wrap !important; word-break: break-word; overflow-wrap: anywhere; }
+      table { max-width: 100%; }</style>
+      </head><body>${pdfHtml}</body></html>`, { fitOnePageSlack: 0.15 });
+    if (pdfBuffer) {
+      const finalPdf = await appendFilesToPdf(pdfBuffer, mergeFiles);
+      // octet-stream, no Content-Disposition — same as below (IDM hijacks PDF responses on AJAX)
+      res.setHeader("Content-Type", "application/octet-stream");
+      res.setHeader("Content-Length", finalPdf.length);
+      return res.end(finalPdf);
+    }
 
     const branding = await getCompanyBranding();
 
@@ -1496,9 +1877,6 @@ exports.downloadLetterPdf = async (req, res, next) => {
       }
     }
 
-    const letterData = await formatLetterResponse(letter);
-    const attachmentsList = letterData?.attachments || [];
-
     // Use application/octet-stream and omit Content-Disposition to bypass IDM extension hijacking on AJAX requests
     res.setHeader("Content-Type", "application/octet-stream");
 
@@ -1508,34 +1886,8 @@ exports.downloadLetterPdf = async (req, res, next) => {
     doc.on("end", async () => {
       try {
         const letterPdfBuffer = Buffer.concat(chunks);
-        let finalPdfBuffer = letterPdfBuffer;
 
-        const pdfAttachments = attachmentsList.filter(att => {
-          const filePath = att.filePath || att.fileName;
-          const ext = path.extname(att.fileName || filePath || "").toLowerCase();
-          return ext === ".pdf" && resolveAttachmentPath(filePath);
-        });
-
-        if (pdfAttachments.length > 0) {
-          const { PDFDocument: PDFLibDoc } = require("pdf-lib");
-          const mergedPdf = await PDFLibDoc.create();
-          
-          const mainPdfDoc = await PDFLibDoc.load(letterPdfBuffer);
-          const copiedPages = await mergedPdf.copyPages(mainPdfDoc, mainPdfDoc.getPageIndices());
-          copiedPages.forEach((page) => mergedPdf.addPage(page));
-          
-          for (const att of pdfAttachments) {
-            const filePath = att.filePath || att.fileName;
-            const attachPath = resolveAttachmentPath(filePath);
-            if (attachPath) {
-              const attachBytes = fs.readFileSync(attachPath);
-              const attachPdfDoc = await PDFLibDoc.load(attachBytes);
-              const attachPages = await mergedPdf.copyPages(attachPdfDoc, attachPdfDoc.getPageIndices());
-              attachPages.forEach((page) => mergedPdf.addPage(page));
-            }
-          }
-          finalPdfBuffer = Buffer.from(await mergedPdf.save());
-        }
+        const finalPdfBuffer = await appendFilesToPdf(letterPdfBuffer, mergeFiles);
         res.end(finalPdfBuffer);
       } catch (err) {
         console.error("PDF Merge Error:", err);
@@ -1618,7 +1970,7 @@ exports.downloadLetterPdf = async (req, res, next) => {
     // show yet (letterHasVisibleSignature — self-signed, or a delegate who
     // has since approved it), before their printed name.
     if (letterHasVisibleSignature(letter)) {
-      const sigRelative = letter.sender.signatureImage.replace(/^\/?uploads\//, "");
+      const sigRelative = signatureImageToShow(letter).replace(/^\/?uploads\//, "");
       const sigPath = path.join(UPLOADS_ROOT, sigRelative);
       if (fs.existsSync(sigPath)) {
         try {
@@ -1641,13 +1993,13 @@ exports.downloadLetterPdf = async (req, res, next) => {
     doc.font(branding.pdfFont.pdfRegular);
     if (senderPosition) doc.fontSize(9).fillColor("#6b7280").text(senderPosition);
     if (senderOrganization) doc.fontSize(9).fillColor("#6b7280").text(senderOrganization);
-    if (letter.createdBy && letter.senderId && letter.createdById !== letter.senderId) {
+    if (showPreparedOnBehalfNote(letter)) {
       doc.moveDown(0.3);
       doc.fontSize(8).font(branding.pdfFont.pdfItalic).fillColor("#9ca3af")
-        .text(`Prepared on behalf of ${senderName} by ${letter.createdBy.firstName} ${letter.createdBy.lastName}${!letterApprovalIsConsistent(letter) ? " — awaiting their signature" : ""}`);
+        .text(`Prepared on behalf of ${senderName} by ${letter.createdBy.firstName} ${letter.createdBy.lastName} — awaiting their signature`);
     }
 
-    if (letter.approvedById && letter.approvedBy && letterApprovalIsConsistent(letter)) {
+    if (showDigitalSignatureNote(letter)) {
       const signedName = `${letter.approvedBy.firstName || ""} ${letter.approvedBy.lastName || ""}`.trim();
       doc.moveDown(0.5);
       doc.fontSize(8).font(branding.pdfFont.pdfItalic).fillColor("#059669")
@@ -1664,25 +2016,12 @@ exports.downloadLetterPdf = async (req, res, next) => {
       });
     }
 
-    // Attachments at the bottom
-    if (attachmentsList.length > 0) {
+    // Attachments are merged as pages after the letter; only what cannot
+    // be merged (Word, Excel…) is named here
+    if (notMerged.length) {
       doc.moveDown();
-      doc.fillColor("#111827").fontSize(10).font(branding.pdfFont.pdfBold).text(`Attachments (${attachmentsList.length}):`, { continued: false });
-      doc.font(branding.pdfFont.pdfRegular).fontSize(9).fillColor(branding.accentColor);
-      attachmentsList.forEach((att, idx) => {
-        doc.text(`${idx + 1}. ${att.fileName || att.title}`);
-      });
-
-      // Embed image attachments
-      for (const att of attachmentsList) {
-        const filePath = att.filePath || att.fileName;
-        const ext = path.extname(att.fileName || filePath || "").toLowerCase();
-        const attachPath = resolveAttachmentPath(filePath);
-        if ([".jpg", ".jpeg", ".png"].includes(ext) && attachPath) {
-          doc.addPage();
-          doc.image(attachPath, 50, 50, { fit: [500, 700], align: 'center', valign: 'center' });
-        }
-      }
+      doc.fillColor("#111827").fontSize(10).font(branding.pdfFont.pdfBold).text("Enclosures: ", { continued: true });
+      doc.font(branding.pdfFont.pdfRegular).fontSize(9).fillColor("#4b5563").text(notMerged.join(", "));
     }
 
     applyLetterheadFooterAndWatermark(doc, branding);

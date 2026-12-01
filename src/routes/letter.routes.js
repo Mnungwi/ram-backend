@@ -1,4 +1,6 @@
 const express = require("express");
+const { letterViewAccess } = require("../utils/letterViewToken");
+const { workflowGuard, relevanceGuard } = require("../utils/workflow");
 const router = express.Router();
 const lc = require("../controllers/letter.controller");
 const upload = require("../middleware/letterUpload");
@@ -19,21 +21,30 @@ router.get("/projects/:projectId/letters/inbox", authenticate, lc.getInboxLetter
 router.get("/projects/:projectId/letters/stats", authenticate, lc.getLetterStats);
 router.post("/projects/:projectId/letters", authenticate, upload.any(), lc.createLetter);
 
-router.get("/letters/:letterId", authenticate, lc.getLetter);
-router.get("/letters/:letterId/preview", lc.previewLetter); // bila authenticate — inatumika kwenye <iframe src>/tab mpya
-router.get("/letters/:letterId/pdf", authenticate, lc.downloadLetterPdf);
-router.put("/letters/:letterId", authenticate, upload.any(), lc.updateLetter);
-router.post("/letters/:letterId/attachment", authenticate, upload.any(), lc.updateAttachment);
-router.delete("/letters/:letterId", authenticate, lc.deleteLetter);
+router.get("/letters/:letterId", authenticate, relevanceGuard("letter"), lc.getLetter);
+// opened by <iframe src>/new tab (no Authorization header) → a short-lived ?vt= token for
+// this one letter, or a normal login of someone involved with the letter
+router.get("/letters/:letterId/preview", letterViewAccess(), lc.previewLetter);
+router.get("/letters/:letterId/pdf", authenticate, relevanceGuard("letter"), lc.downloadLetterPdf);
+router.put("/letters/:letterId", authenticate, workflowGuard("letter", "edit"), upload.any(), lc.updateLetter);
+router.post("/letters/:letterId/attachment", authenticate, workflowGuard("letter", "edit"), upload.any(), lc.updateAttachment);
+router.delete("/letters/:letterId", authenticate, workflowGuard("letter", "delete"), lc.deleteLetter);
 
-router.post("/letters/:letterId/submit", authenticate, lc.submitLetter);
-router.post("/letters/:letterId/approve", authenticate, lc.approveLetter);
-router.post("/letters/:letterId/sign", authenticate, lc.approveLetter); // alias — same action, clearer name for the sign workflow
-router.post("/letters/:letterId/forward", authenticate, lc.forwardLetter);
-router.post("/letters/:letterId/comments", authenticate, lc.addLetterComment);
-router.post("/letters/:letterId/send", authenticate, lc.sendLetter);
-router.post("/letters/:letterId/archive", authenticate, lc.archiveLetter);
-router.get("/letters/:letterId/attachment/file", lc.downloadAttachment);
+router.post("/letters/:letterId/submit", authenticate, workflowGuard("letter", "submit"), lc.submitLetter);
+router.post("/letters/:letterId/approve", authenticate, workflowGuard("letter", "sign"), lc.approveLetter);
+router.post("/letters/:letterId/sign", authenticate, workflowGuard("letter", "sign"), lc.approveLetter); // alias — same action, clearer name for the sign workflow
+router.post("/letters/:letterId/forward", authenticate, workflowGuard("letter", "forward"), lc.forwardLetter);
+// who this letter can be forwarded to for signature (only people allowed to sign it)
+router.get("/letters/:letterId/signers", authenticate, workflowGuard("letter", "forward"), lc.listSigners);
+router.post("/letters/:letterId/comments", authenticate, relevanceGuard("letter", "comment"), lc.addLetterComment);
+router.post("/letters/:letterId/send", authenticate, workflowGuard("letter", "send"), lc.sendLetter);
+router.post("/letters/:letterId/archive", authenticate, workflowGuard("letter", "archive"), lc.archiveLetter);
+// Urgent-letter follow-up + dispatch record (allowed after the letter was sent)
+router.put("/letters/:letterId/follow-up", authenticate, workflowGuard("letter", "track"), lc.setFollowUp);
+router.post("/letters/:letterId/action-taken", authenticate, workflowGuard("letter", "track"), lc.markActionTaken);
+router.post("/letters/:letterId/reopen-follow-up", authenticate, workflowGuard("letter", "track"), lc.reopenFollowUp);
+router.put("/letters/:letterId/dispatch", authenticate, workflowGuard("letter", "track"), lc.recordDispatch);
+router.get("/letters/:letterId/attachment/file", letterViewAccess(), lc.downloadAttachment);
 
 module.exports = router;
 

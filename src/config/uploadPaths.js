@@ -26,9 +26,14 @@ const AVATARS_DIR = path.join(UPLOADS_ROOT, "avatars");
 // routes/inquiries.routes.js.
 const PRIVATE_ROOT = path.join(process.cwd(), "private_uploads");
 const RESUMES_DIR = path.join(PRIVATE_ROOT, "resumes");
+// Payment fingerprint evidence (biometric data) — private, auth-only.
+const FINGERPRINTS_DIR = path.join(PRIVATE_ROOT, "fingerprints");
+// Attachments za fedha/manunuzi (risiti, invoices, IPC, vouchers) — private,
+// zinapakuliwa tu kupitia routes/attachments.routes.js (auth + permission).
+const ATTACHMENTS_DIR = path.join(PRIVATE_ROOT, "attachments");
 
 // Hakikisha folders zote zipo
-[UPLOADS_ROOT, DOCUMENTS_DIR, LETTERS_DIR, MEDIA_DIR, AVATARS_DIR, PRIVATE_ROOT, RESUMES_DIR].forEach((dir) => {
+[UPLOADS_ROOT, DOCUMENTS_DIR, LETTERS_DIR, MEDIA_DIR, AVATARS_DIR, PRIVATE_ROOT, RESUMES_DIR, FINGERPRINTS_DIR, ATTACHMENTS_DIR].forEach((dir) => {
   if (!fs.existsSync(dir)) {
     fs.mkdirSync(dir, { recursive: true });
     console.log(`✅ uploadPaths.js: imeunda folder ${dir}`);
@@ -41,4 +46,4 @@ console.log("📁 uploadPaths.js: MEDIA_DIR     =", MEDIA_DIR);
 console.log("📁 uploadPaths.js: AVATARS_DIR   =", AVATARS_DIR);
 console.log("📁 uploadPaths.js: RESUMES_DIR   =", RESUMES_DIR);
 
-module.exports = { UPLOADS_ROOT, DOCUMENTS_DIR, LETTERS_DIR, MEDIA_DIR, AVATARS_DIR, RESUMES_DIR };
+module.exports = { UPLOADS_ROOT, DOCUMENTS_DIR, LETTERS_DIR, MEDIA_DIR, AVATARS_DIR, RESUMES_DIR, FINGERPRINTS_DIR, ATTACHMENTS_DIR };

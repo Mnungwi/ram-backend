@@ -44,12 +44,22 @@ const includeAssoc = [
   { model: Project, as: "project", attributes: ["id", "name"] },
 ];
 
+// the System Admin's own activity and his account are invisible to everybody else
+async function auditWhereFor(req) {
+  const where = buildAuditWhere(req.query);
+  const hidden = await require("../utils/systemAdmin").hiddenUserIds(req.userId);
+  if (!hidden.length) return where;
+  return { [Op.and]: [where,
+    { [Op.or]: [{ userId: null }, { userId: { [Op.notIn]: hidden } }] },
+    { [Op.or]: [{ resourceId: null }, { resourceId: { [Op.notIn]: hidden } }] }] };
+}
+
 // GET /api/audit-logs — system-wide, paginated, filterable
 router.get("/", authorize(P.AUDIT_VIEW), async (req, res, next) => {
   try {
     const { page, limit, offset } = getPagination(req.query);
     const { count, rows } = await AuditLog.findAndCountAll({
-      where: buildAuditWhere(req.query),
+      where: await auditWhereFor(req),
       include: includeAssoc,
       order: [["createdAt", "DESC"]],
       limit,
@@ -79,7 +89,7 @@ router.get("/meta", authorize(P.AUDIT_VIEW), async (req, res, next) => {
 router.get("/report/csv", authorize(P.AUDIT_EXPORT), async (req, res, next) => {
   try {
     const rows = await AuditLog.findAll({
-      where: buildAuditWhere(req.query),
+      where: await auditWhereFor(req),
       include: includeAssoc,
       order: [["createdAt", "DESC"]],
       limit: EXPORT_ROW_CAP,
@@ -116,7 +126,7 @@ router.get("/report/csv", authorize(P.AUDIT_EXPORT), async (req, res, next) => {
 router.get("/report/pdf", authorize(P.AUDIT_EXPORT), async (req, res, next) => {
   try {
     const rows = await AuditLog.findAll({
-      where: buildAuditWhere(req.query),
+      where: await auditWhereFor(req),
       include: includeAssoc,
       order: [["createdAt", "DESC"]],
       limit: EXPORT_ROW_CAP,

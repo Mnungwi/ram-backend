@@ -3,6 +3,7 @@ const { sequelize } = require("../config/database");
 
 const CATEGORY_VALUES = [
   "Contract",
+  "BOQ",
   "Drawing",
   "Report",
   "Specification",
@@ -45,6 +46,11 @@ const Document = sequelize.define(
     status: { type: DataTypes.STRING(50), defaultValue: "Completed" },
     submittedBy: { type: DataTypes.STRING(255), allowNull: true },
     submittedOn: { type: DataTypes.DATEONLY, allowNull: true },
+    // category='Contract' pekee — taarifa zote za mkataba (aina, pande, thamani,
+    // tarehe, advance/retention/LDs, dhamana, bima, hali …) kama JSON moja
+    contractDetails: { type: DataTypes.JSON, allowNull: true },
+    // category='BOQ' pekee — aina ya BOQ, revision, tarehe, jumla, QS …
+    boqDetails: { type: DataTypes.JSON, allowNull: true },
   },
   { tableName: "project_documents_v2" }, // jina la table tofauti kuepuka mgongano na "documents" ya zamani
 );

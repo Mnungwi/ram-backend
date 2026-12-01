@@ -8,13 +8,15 @@ const { resolveUserPermissions } = require('../utils/permissionResolver');
 const { successResponse, errorResponse } = require('../utils/response');
 const { audit } = require('../utils/audit');
 const { sendMail } = require('../utils/mailer');
-const { sendSms } = require('../utils/sms');
+const { sendSms, config: smsConfig } = require('../utils/sms');
 const { getBrandName } = require('../utils/branding');
 
 // Login OTP (email 2FA step) — off by default so local/dev environments
 // without working SMTP aren't locked out. Set OTP_LOGIN_ENABLED=true once
 // SMTP is configured to require it for every login (admin + mobile).
-const OTP_LOGIN_ENABLED = process.env.OTP_LOGIN_ENABLED === 'true';
+// Switched on/off in Administration → SMS Settings ("Require a code at login");
+// OTP_LOGIN_ENABLED in .env is the fallback when it was never set there.
+const otpLoginEnabled = async () => (await smsConfig().catch(() => ({ otpLogin: process.env.OTP_LOGIN_ENABLED === 'true' }))).otpLogin;
 const OTP_TTL_MS = 10 * 60 * 1000; // 10 minutes
 const OTP_MAX_ATTEMPTS = 5;
 
@@ -43,7 +45,7 @@ const generateAndSendOtp = async (user) => {
   const [emailRes, smsRes] = await Promise.allSettled([
     sendMail({ to: user.email, subject: `Your ${brand} login code`, html: emailBody }),
     user.phone
-      ? sendSms(user.phone, smsText)
+      ? sendSms(user.phone, smsText, { category: 'otp', userId: user.id })
       : Promise.resolve({ ok: false, error: 'user has no phone number on file' }),
   ]);
 
@@ -119,7 +121,7 @@ const login = async (req, res, next) => {
       return errorResponse(res, 'Invalid email or password', 401);
     }
 
-    if (OTP_LOGIN_ENABLED) {
+    if (await otpLoginEnabled()) {
       const { emailSent, smsSent, delivered } = await generateAndSendOtp(user);
       await audit({ userId: user.id, action: 'login_otp_requested', resource: 'user', resourceId: user.id, req });
 
@@ -407,6 +409,10 @@ const forgotPassword = async (req, res, next) => {
       });
     } catch (mailErr) {
       console.error('forgotPassword: failed to send reset email —', mailErr.message);
+    }
+    // …and by SMS when the user has a phone (category "password_reset")
+    if (user.phone) {
+      sendSms(user.phone, `${brand}: reset your password with this link (valid 1 hour): ${resetUrl}`, { category: 'password_reset', userId: user.id }).catch(() => {});
     }
 
     await audit({ userId: user.id, action: 'forgot_password_request', resource: 'user', resourceId: user.id, req });

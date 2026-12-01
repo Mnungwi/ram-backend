@@ -1,11 +1,17 @@
 /**
- * RAM Projects - Permission Definitions
+ *Projects - Permission Definitions
  * Format: RESOURCE_ACTION
  */
 
 const PERMISSIONS = {
   // ─── PROJECTS ─────────────────────────────────────────
   PROJECT_VIEW: "project:view",
+  // Kuona projects ZOTE (bila hii, mtumiaji anaona tu projects alizopewa: team, storekeeper,
+  // role/permission ya project, project manager au aliyeiunda)
+  PROJECT_VIEW_ALL: "project:view_all",
+  // Kufungua maelezo kamili ya project (tabs zote). Bila hii anaona muhtasari tu.
+  // Inaweza kunyimwa kwa project moja kupitia user permission ya "deny".
+  PROJECT_VIEW_DETAILS: "project:view_details",
   PROJECT_CREATE: "project:create",
   PROJECT_UPDATE: "project:update",
   PROJECT_DELETE: "project:delete",
@@ -41,6 +47,7 @@ const PERMISSIONS = {
   SUPPLIER_VIEW: "supplier:view",
   SUPPLIER_CREATE: "supplier:create",
   SUPPLIER_UPDATE: "supplier:update",
+  SUPPLIER_DELETE: "supplier:delete",
 
   // ─── CLIENTS ──────────────────────────────────────────
   CLIENT_VIEW: "client:view",
@@ -201,6 +208,8 @@ const ROLE_PERMISSIONS = {
   // Admin — all except some system-level
   admin: [
     PERMISSIONS.PROJECT_VIEW,
+    PERMISSIONS.PROJECT_VIEW_DETAILS,
+    PERMISSIONS.PROJECT_VIEW_ALL,
     PERMISSIONS.PROJECT_CREATE,
     PERMISSIONS.PROJECT_UPDATE,
     PERMISSIONS.PROJECT_DELETE,
@@ -228,6 +237,7 @@ const ROLE_PERMISSIONS = {
     PERMISSIONS.SUPPLIER_VIEW,
     PERMISSIONS.SUPPLIER_CREATE,
     PERMISSIONS.SUPPLIER_UPDATE,
+    PERMISSIONS.SUPPLIER_DELETE,
     PERMISSIONS.CLIENT_VIEW,
     PERMISSIONS.CLIENT_CREATE,
     PERMISSIONS.CLIENT_UPDATE,
@@ -320,6 +330,7 @@ const ROLE_PERMISSIONS = {
   // Project Manager
   project_manager: [
     PERMISSIONS.PROJECT_VIEW,
+    PERMISSIONS.PROJECT_VIEW_DETAILS,
     PERMISSIONS.PROJECT_UPDATE,
     PERMISSIONS.PROJECT_EXPORT,
     PERMISSIONS.PROJECT_SHARE,
@@ -394,6 +405,7 @@ const ROLE_PERMISSIONS = {
   // Site Engineer
   site_engineer: [
     PERMISSIONS.PROJECT_VIEW,
+    PERMISSIONS.PROJECT_VIEW_DETAILS,
     PERMISSIONS.ACTIVITY_VIEW,
     PERMISSIONS.ACTIVITY_CREATE,
     PERMISSIONS.ACTIVITY_UPDATE,
@@ -433,6 +445,7 @@ const ROLE_PERMISSIONS = {
   // Quantity Surveyor
   quantity_surveyor: [
     PERMISSIONS.PROJECT_VIEW,
+    PERMISSIONS.PROJECT_VIEW_DETAILS,
     PERMISSIONS.ACTIVITY_VIEW,
     PERMISSIONS.ACTIVITY_TYPE_VIEW,
     PERMISSIONS.PROCUREMENT_VIEW,
@@ -474,6 +487,7 @@ const ROLE_PERMISSIONS = {
   // Finance Officer
   finance_officer: [
     PERMISSIONS.PROJECT_VIEW,
+    PERMISSIONS.PROJECT_VIEW_DETAILS,
     PERMISSIONS.ACTIVITY_VIEW,
     PERMISSIONS.ACTIVITY_TYPE_VIEW,
     PERMISSIONS.PROCUREMENT_VIEW,
@@ -507,6 +521,7 @@ const ROLE_PERMISSIONS = {
   // Storekeeper — manages project store inventory
   storekeeper: [
     PERMISSIONS.PROJECT_VIEW,
+    PERMISSIONS.PROJECT_VIEW_DETAILS,
     PERMISSIONS.ACTIVITY_VIEW,
     PERMISSIONS.PROCUREMENT_VIEW,
     PERMISSIONS.PURCHASE_ORDER_VIEW,
@@ -531,6 +546,7 @@ const ROLE_PERMISSIONS = {
   // Viewer — read only
   viewer: [
     PERMISSIONS.PROJECT_VIEW,
+    PERMISSIONS.PROJECT_VIEW_DETAILS,
     PERMISSIONS.ACTIVITY_VIEW,
     PERMISSIONS.ACTIVITY_TYPE_VIEW,
     PERMISSIONS.PROCUREMENT_VIEW,
@@ -559,6 +575,7 @@ const ROLE_PERMISSIONS = {
   // (no PROJECT_CREATE/PROJECT_DELETE, no Finance/Store/Users/Roles/...).
   website_manager: [
     PERMISSIONS.PROJECT_VIEW,
+    PERMISSIONS.PROJECT_VIEW_DETAILS,
     PERMISSIONS.PROJECT_UPDATE,
     PERMISSIONS.WEBSITE_VIEW,
     PERMISSIONS.WEBSITE_UPDATE,
@@ -566,5 +583,8 @@ const ROLE_PERMISSIONS = {
     PERMISSIONS.INQUIRY_DELETE,
   ],
 };
+
+// Workflow step matrix (who submits / reviews / approves / issues / pays …)
+require("./workflowRoles").applyMatrix(ROLE_PERMISSIONS);
 
 module.exports = { PERMISSIONS, ROLE_PERMISSIONS };

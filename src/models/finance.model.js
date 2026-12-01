@@ -47,6 +47,11 @@ const Payment = sequelize.define(
     projectId: { type: DataTypes.UUID, allowNull: false },
     activityId: { type: DataTypes.UUID, allowNull: true },
     paidToId: { type: DataTypes.UUID, allowNull: true }, // -> Technician.id
+    // Malipo kwa kazi (job rate): amount = quantity × unitRate
+    jobRateId: { type: DataTypes.UUID, allowNull: true }, // -> JobRate.id
+    quantity: { type: DataTypes.DECIMAL(15, 2), allowNull: true },
+    unitRate: { type: DataTypes.DECIMAL(15, 2), allowNull: true },
+    unit: { type: DataTypes.STRING(50), allowNull: true },
     description: { type: DataTypes.STRING(500), allowNull: false },
     amount: { type: DataTypes.DECIMAL(15, 2), allowNull: false },
     currency: { type: DataTypes.STRING(10), defaultValue: "TZS" },
@@ -107,6 +112,8 @@ const InvoicePayment = sequelize.define(
     invoiceId: { type: DataTypes.UUID, allowNull: false },
     amount: { type: DataTypes.DECIMAL(15, 2), allowNull: false },
     date: { type: DataTypes.DATEONLY, allowNull: false },
+    method: { type: DataTypes.STRING(50), allowNull: true }, // Bank transfer, Cheque, Cash, Mobile money
+    reference: { type: DataTypes.STRING(100), allowNull: true }, // bank ref / cheque no
     notes: { type: DataTypes.TEXT, allowNull: true },
     createdById: { type: DataTypes.UUID, allowNull: true },
   },
@@ -160,6 +167,51 @@ Expense.belongsTo(ExpenseCategory, {
   foreignKey: "categoryId",
   as: "category",
 });
+
+// ─── OTHER PAYMENT ───────────────────────────────────────────────────────────
+// Malipo yasiyo ya fundi, supplier invoice wala expense ya kawaida, lakini yanatumia
+// pesa ya project (akaunti ya ofisi): vibali, ada za serikali, umeme/maji, consultant
+// fees, pango, bima, bank charges, posho... Yanarekodiwa moja kwa moja kama yamelipwa.
+const OTHER_PAYMENT_CATEGORIES = [
+  "Permits & government fees",
+  "Utilities (power, water, internet)",
+  "Professional / consultant fees",
+  "Rent & accommodation",
+  "Insurance",
+  "Bank charges",
+  "Allowances & per diem",
+  "Security services",
+  "Equipment hire",
+  "Legal fees",
+  "Refunds",
+  "Other",
+];
+const OtherPayment = sequelize.define(
+  "OtherPayment",
+  {
+    id: { type: DataTypes.UUID, defaultValue: DataTypes.UUIDV4, primaryKey: true },
+    projectId: { type: DataTypes.UUID, allowNull: false },
+    activityId: { type: DataTypes.UUID, allowNull: true }, // budget line (hiari)
+    voucherNo: { type: DataTypes.STRING(30), allowNull: false }, // OP-001 (kwa project)
+    category: { type: DataTypes.STRING(100), allowNull: false },
+    payee: { type: DataTypes.STRING(200), allowNull: false },
+    payeeContact: { type: DataTypes.STRING(100), allowNull: true },
+    description: { type: DataTypes.STRING(500), allowNull: false },
+    amount: { type: DataTypes.DECIMAL(15, 2), allowNull: false },
+    date: { type: DataTypes.DATEONLY, allowNull: false },
+    method: { type: DataTypes.STRING(50), allowNull: true }, // Bank transfer, Cheque, Cash, Mobile money
+    reference: { type: DataTypes.STRING(100), allowNull: true },
+    notes: { type: DataTypes.TEXT, allowNull: true },
+    createdById: { type: DataTypes.UUID, allowNull: true },
+  },
+  {
+    tableName: "other_payments",
+    indexes: [
+      { unique: true, fields: ["projectId", "voucherNo"], name: "other_payments_project_voucher_unique" },
+      { fields: ["projectId", "date"] },
+    ],
+  },
+);
 
 // ─── FUNDING SOURCE ───────────────────────────────────────────────────────────
 const FundingSource = sequelize.define(
@@ -222,5 +274,7 @@ module.exports = {
   ExpenseCategory,
   FundingSource,
   SiteFundDisbursement,
+  OtherPayment,
+  OTHER_PAYMENT_CATEGORIES,
   STATUS_VALUES,
 };

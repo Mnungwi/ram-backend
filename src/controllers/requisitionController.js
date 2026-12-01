@@ -3,6 +3,7 @@ const {
   RequisitionItem,
   RequisitionComment,
 } = require("../models/requisition.model");
+const { workflowContext, applyRelevance, withActions, isRelevant, stepEnabled } = require("../utils/workflow");
 const { User, Project } = require("../models/index");
 const {
   successResponse,
@@ -72,6 +73,9 @@ exports.listRequisitions = async (req, res, next) => {
         { siteLocation: { [Op.like]: `%${search}%` } },
       ];
     }
+    // each user sees the requisitions at his step, his own and those he handled (admins: all)
+    const ctx = await workflowContext(req, req.params.projectId);
+    applyRelevance(where, "requisition", ctx);
     const { count, rows } = await Requisition.findAndCountAll({
       where,
       include: [
@@ -86,7 +90,7 @@ exports.listRequisitions = async (req, res, next) => {
       limit,
       offset,
     });
-    return paginatedResponse(res, rows, count, page, limit);
+    return paginatedResponse(res, await withActions("requisition", rows, ctx), count, page, limit);
   } catch (err) {
     next(err);
   }
@@ -114,7 +118,10 @@ exports.getRequisition = async (req, res, next) => {
       ],
     });
     if (!requisition) return errorResponse(res, "Requisition not found", 404);
-    return successResponse(res, { requisition });
+    const ctx = await workflowContext(req, req.params.projectId);
+    if (!(await isRelevant("requisition", requisition.id, ctx)))
+      return errorResponse(res, "This requisition is not assigned to you", 403);
+    return successResponse(res, { requisition: (await withActions("requisition", [requisition], ctx))[0] });
   } catch (err) {
     next(err);
   }
@@ -231,7 +238,8 @@ exports.submitRequisition = async (req, res, next) => {
       where: { id: req.params.reqId, projectId: req.params.projectId },
     });
     if (!requisition) return errorResponse(res, "Requisition not found", 404);
-    if (requisition.status !== "draft")
+    // a rejected requisition goes back to the requester to fix and resubmit
+    if (!["draft", "rejected"].includes(requisition.status))
       return errorResponse(
         res,
         "Only draft requisitions can be submitted",
@@ -304,7 +312,9 @@ exports.approveRequisition = async (req, res, next) => {
       where: { id: req.params.reqId, projectId: req.params.projectId },
     });
     if (!requisition) return errorResponse(res, "Requisition not found", 404);
-    if (requisition.status !== "reviewed")
+    // Review can be switched off in Workflow Settings → approve straight from "submitted"
+    const approvable = stepEnabled("requisition", "review") ? ["reviewed"] : ["reviewed", "submitted"];
+    if (!approvable.includes(requisition.status))
       return errorResponse(
         res,
         "Only reviewed requisitions can be approved",

@@ -7,6 +7,7 @@ const router = express.Router();
 router.use(authenticate);
 
 router.get(   '/categories',    authorize(P.SUPPLIER_VIEW),   supplierCtrl.listCategories);
+router.get(   '/stats',         authorize(P.SUPPLIER_VIEW),   supplierCtrl.supplierStats);
 router.get(   '/',              authorize(P.SUPPLIER_VIEW),   supplierCtrl.listSuppliers);
 router.post(  '/',              authorize(P.SUPPLIER_CREATE), supplierCtrl.createSupplier);
 router.get(   '/:supplierId',   authorize(P.SUPPLIER_VIEW),   supplierCtrl.getSupplier);

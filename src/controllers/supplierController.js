@@ -1,9 +1,67 @@
-const { Supplier, PurchaseOrder, LocalPurchaseOrder, LPOItem, Invoice, InvoicePayment, Product, Project } = require('../models/index');
+const { Supplier, LocalPurchaseOrder, LPOItem, Invoice, InvoicePayment, Product, Project } = require('../models/index');
 const { successResponse, errorResponse, paginatedResponse, getPagination } = require('../utils/response');
 const { audit } = require('../utils/audit');
 const { Op } = require('sequelize');
+const { sequelize: db } = require('../config/database');
 
 const round2 = (n) => Math.round((parseFloat(n) || 0) * 100) / 100;
+
+// LPO statuses whose prices are final (prices are entered at "Mark as Sent")
+const PRICED_LPO = ['sent', 'partial', 'received', 'invoiced', 'paid'];
+
+// GET /api/suppliers/stats — per-supplier figures for the directory
+// { [supplierId]: { orders, openOrders, purchased, projects, lastOrderDate,
+//                   invoices, invoiced, paid, balance, overdue } }
+exports.supplierStats = async (req, res, next) => {
+  try {
+    const { sequelize } = require('../config/database');
+    const today = new Date().toISOString().slice(0, 10);
+    const [lpoRows] = await sequelize.query(
+      `SELECT supplierId,
+              SUM(status <> 'cancelled') AS orders,
+              SUM(status IN ('draft','submitted','approved','sent','partial')) AS openOrders,
+              SUM(CASE WHEN status IN (:priced) THEN total ELSE 0 END) AS purchased,
+              COUNT(DISTINCT CASE WHEN status <> 'cancelled' THEN projectId END) AS projects,
+              MAX(CASE WHEN status <> 'cancelled' THEN date END) AS lastOrderDate
+         FROM local_purchase_orders
+        WHERE supplierId IS NOT NULL
+        GROUP BY supplierId`,
+      { replacements: { priced: PRICED_LPO } },
+    );
+    const [invRows] = await sequelize.query(
+      `SELECT i.supplierId,
+              COUNT(*) AS invoices,
+              SUM(i.amount) AS invoiced,
+              SUM(COALESCE(p.paid, 0)) AS paid,
+              SUM(i.dueDate IS NOT NULL AND i.dueDate < :today AND i.amount - COALESCE(p.paid, 0) > 0.009) AS overdue
+         FROM invoices i
+         LEFT JOIN (SELECT invoiceId, SUM(amount) AS paid FROM invoice_payments GROUP BY invoiceId) p ON p.invoiceId = i.id
+        WHERE i.supplierId IS NOT NULL
+        GROUP BY i.supplierId`,
+      { replacements: { today } },
+    );
+    const out = {};
+    const get = (id) => (out[id] = out[id] || { orders: 0, openOrders: 0, purchased: 0, projects: 0, lastOrderDate: null, invoices: 0, invoiced: 0, paid: 0, balance: 0, overdue: 0 });
+    for (const r of lpoRows) {
+      Object.assign(get(r.supplierId), {
+        orders: +r.orders || 0,
+        openOrders: +r.openOrders || 0,
+        purchased: round2(r.purchased),
+        projects: +r.projects || 0,
+        lastOrderDate: r.lastOrderDate || null,
+      });
+    }
+    for (const r of invRows) {
+      const o = get(r.supplierId);
+      o.invoices = +r.invoices || 0;
+      o.invoiced = round2(r.invoiced);
+      o.paid = round2(r.paid);
+      o.balance = round2(o.invoiced - o.paid);
+      o.overdue = +r.overdue || 0;
+    }
+    return successResponse(res, { stats: out });
+  } catch (err) { next(err); }
+};
 
 // GET /api/suppliers
 exports.listSuppliers = async (req, res, next) => {
@@ -27,6 +85,12 @@ exports.listSuppliers = async (req, res, next) => {
 
     if (category) where.category = category;
 
+    // ?all=1 → whole directory (dropdowns, directory page); otherwise paginated
+    if (req.query.all === '1' || req.query.all === 'true') {
+      const rows = await Supplier.findAll({ where, order: [['name', 'ASC']] });
+      return paginatedResponse(res, rows, rows.length, 1, Math.max(rows.length, 1));
+    }
+
     const { count, rows } = await Supplier.findAndCountAll({
       where,
       order: [['name', 'ASC']],
@@ -41,19 +105,16 @@ exports.listSuppliers = async (req, res, next) => {
 // GET /api/suppliers/:supplierId
 exports.getSupplier = async (req, res, next) => {
   try {
-    const supplier = await Supplier.findByPk(req.params.supplierId, {
-      include: [
-        {
-          model: PurchaseOrder,
-          as: 'purchaseOrders',
-          attributes: ['id', 'orderNumber', 'status', 'totalAmount', 'createdAt'],
-          limit: 10,
-          order: [['createdAt', 'DESC']],
-        },
-      ],
-    });
+    const supplier = await Supplier.findByPk(req.params.supplierId);
     if (!supplier) return errorResponse(res, 'Supplier not found', 404);
-    return successResponse(res, { supplier });
+    // latest LPOs (the old PurchaseOrder model no longer exists)
+    const purchaseOrders = await LocalPurchaseOrder.findAll({
+      where: { supplierId: supplier.id },
+      attributes: ['id', 'lpoNo', 'status', 'total', 'createdAt'],
+      order: [['createdAt', 'DESC']],
+      limit: 10,
+    });
+    return successResponse(res, { supplier: { ...supplier.toJSON(), purchaseOrders } });
   } catch (err) { next(err); }
 };
 
@@ -113,24 +174,30 @@ exports.deleteSupplier = async (req, res, next) => {
     const supplier = await Supplier.findByPk(req.params.supplierId);
     if (!supplier) return errorResponse(res, 'Supplier not found', 404);
 
-    // Check if supplier has purchase orders
-    const poCount = await PurchaseOrder.count({ where: { supplierId: supplier.id } });
-    if (poCount > 0) {
-      return errorResponse(
-        res,
-        `Cannot delete: ${poCount} purchase order(s) linked to this supplier.`,
-        400
-      );
+    // Records that keep this supplier's history: never delete them — if any
+    // exist the supplier is only deactivated (hidden from new LPOs/invoices).
+    const usage = {
+      'LPO(s)': await LocalPurchaseOrder.count({ where: { supplierId: supplier.id } }),
+      'invoice(s)': await Invoice.count({ where: { supplierId: supplier.id } }),
+    };
+    const [[sf]] = await db.query('SELECT COUNT(*) AS n FROM site_fund_request_items WHERE supplierId = ?', { replacements: [supplier.id] }).catch(() => [[{ n: 0 }]]);
+    usage['site fund item(s)'] = Number(sf?.n) || 0;
+    const used = Object.entries(usage).filter(([, n]) => n > 0).map(([what, n]) => `${n} ${what}`);
+
+    if (used.length) {
+      await supplier.update({ isActive: false });
+      await audit({ userId: req.userId, action: 'deactivate_supplier', resource: 'supplier', resourceId: supplier.id, req });
+      return successResponse(res, { deleted: false, deactivated: true },
+        `"${supplier.name}" has ${used.join(', ')} — it was deactivated instead of deleted, to keep that history.`);
     }
 
-    await supplier.update({ isActive: false });
-
-    await audit({
-      userId: req.userId, action: 'delete_supplier',
-      resource: 'supplier', resourceId: supplier.id, req,
+    // not used anywhere → really delete (and its links to projects)
+    await db.transaction(async (t) => {
+      await db.query('DELETE FROM project_suppliers WHERE supplierId = ?', { replacements: [supplier.id], transaction: t });
+      await supplier.destroy({ transaction: t });
     });
-
-    return successResponse(res, null, 'Supplier deactivated');
+    await audit({ userId: req.userId, action: 'delete_supplier', resource: 'supplier', resourceId: supplier.id, oldValues: { name: supplier.name }, req });
+    return successResponse(res, { deleted: true }, `"${supplier.name}" deleted`);
   } catch (err) { next(err); }
 };
 
@@ -204,6 +271,7 @@ exports.getSupplierLedger = async (req, res, next) => {
           quantityReceived: it.quantityReceived,
           unitPrice: it.unitPrice,
           amount: it.amount,
+          priced: PRICED_LPO.includes(lpo.status),
         });
       }
     }
@@ -250,7 +318,8 @@ exports.getSupplierLedger = async (req, res, next) => {
       };
     });
 
-    const totalSupplied = round2(items.reduce((s, i) => s + parseFloat(i.amount || 0), 0));
+    // Only priced, non-cancelled LPOs count as supplied (drafts have no prices yet)
+    const totalSupplied = round2(items.filter((i) => PRICED_LPO.includes(i.status)).reduce((s, i) => s + parseFloat(i.amount || 0), 0));
     const totalInvoiced = round2(invoicesOut.reduce((s, i) => s + parseFloat(i.amount || 0), 0));
     const totalPaid = round2(invoicesOut.reduce((s, i) => s + i.paid, 0));
 
@@ -263,6 +332,8 @@ exports.getSupplierLedger = async (req, res, next) => {
         totalInvoiced,
         totalPaid,
         balance: round2(totalInvoiced - totalPaid),
+        overdue: invoicesOut.filter((i) => i.balance > 0.009 && i.dueDate && i.dueDate < new Date().toISOString().slice(0, 10)).length,
+        orders: lpos.filter((l) => l.status !== 'cancelled').length,
       },
     }, 'Supplier ledger retrieved');
   } catch (err) { next(err); }

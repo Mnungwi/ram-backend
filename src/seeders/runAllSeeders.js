@@ -9,7 +9,8 @@ const seeders = [
   'seedStakeholders.js',
   'seedTechnicians.js',
   'seedActivityTypes.js',
-  'seed-expense-categories.js'
+  'seed-expense-categories.js',
+  'seedFull.js', // material budget, job rates, LPO/invoices, malipo ya mafundi n.k.
 ];
 
 async function runAll() {

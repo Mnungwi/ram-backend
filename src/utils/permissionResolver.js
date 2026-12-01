@@ -1,4 +1,5 @@
 const { Role, Permission, UserPermission, UserRole } = require('../models/index');
+const { ADMIN_ROLE_SLUGS, WORKFLOW_PERMISSIONS } = require('./workflow');
 
 /**
  * Resolve all effective permissions for a user.
@@ -30,6 +31,12 @@ const resolveUserPermissions = async (userId, projectId = null) => {
     });
     if (role && role.permissions) {
       role.permissions.forEach(p => permSet.add(p.name));
+    }
+    // Admins may perform every step of every workflow (requisition, LPO,
+    // payment, invoice, site fund) — even if their role was trimmed in the UI.
+    // A global admin role only; explicit per-user denies below still apply.
+    if (role && ur.projectId === null && ADMIN_ROLE_SLUGS.includes(role.slug)) {
+      WORKFLOW_PERMISSIONS.forEach(p => permSet.add(p));
     }
   }
 

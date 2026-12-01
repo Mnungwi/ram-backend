@@ -12,7 +12,8 @@ exports.listStakeholders = async (req, res, next) => {
   try {
     const { page, limit, offset } = getPagination(req.query);
     const { search, stakeholderTypeId } = req.query;
-    const where = { isActive: true };
+    // ?all=1 (Administration → Stakeholders) also lists the deactivated ones
+    const where = req.query.all ? {} : { isActive: true };
 
     if (stakeholderTypeId) where.stakeholderTypeId = stakeholderTypeId;
     if (search) {
@@ -84,7 +85,19 @@ exports.deleteStakeholder = async (req, res, next) => {
   try {
     const stakeholder = await Stakeholder.findByPk(req.params.stakeholderId);
     if (!stakeholder) return errorResponse(res, 'Stakeholder not found', 404);
-    await stakeholder.update({ isActive: false });
-    return successResponse(res, null, 'Stakeholder deactivated');
+    // on a project or addressed in letters → keep (deactivate) for that history;
+    // otherwise really delete
+    const projects = await ProjectStakeholder.count({ where: { stakeholderId: stakeholder.id } });
+    const [[l]] = await Stakeholder.sequelize.query('SELECT COUNT(*) AS n FROM official_letters WHERE recipientId = ?', { replacements: [stakeholder.id] }).catch(() => [[{ n: 0 }]]);
+    const letters = Number(l?.n) || 0;
+    if (projects || letters) {
+      await stakeholder.update({ isActive: false });
+      const used = [projects && `${projects} project(s)`, letters && `${letters} letter(s)`].filter(Boolean).join(' and ');
+      return successResponse(res, { deleted: false, deactivated: true },
+        `"${stakeholder.name}" is on ${used} — deactivated instead of deleted, to keep that history.`);
+    }
+    await stakeholder.destroy();
+    await audit({ userId: req.userId, action: 'delete_stakeholder', resource: 'stakeholder', resourceId: stakeholder.id, oldValues: { name: stakeholder.name }, req });
+    return successResponse(res, { deleted: true }, `"${stakeholder.name}" deleted`);
   } catch (err) { next(err); }
 };

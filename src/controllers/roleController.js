@@ -11,8 +11,12 @@ const { audit } = require("../utils/audit");
 
 const listRoles = async (req, res, next) => {
   try {
+    const sysAdmin = require("../utils/systemAdmin");
+    const where = { isActive: true };
+    // the System Admin role is invisible to everybody but the System Admin
+    if (!(await sysAdmin.isSystemAdmin(req.userId))) where.slug = { [require("sequelize").Op.ne]: sysAdmin.SYSTEM_ADMIN_SLUG };
     const roles = await Role.findAll({
-      where: { isActive: true },
+      where,
       include: [
         { model: Permission, as: "permissions", through: { attributes: [] } },
       ],
@@ -32,6 +36,8 @@ const getRole = async (req, res, next) => {
       ],
     });
     if (!role) return errorResponse(res, "Role not found", 404);
+    const sysAdmin = require("../utils/systemAdmin");
+    if (role.slug === sysAdmin.SYSTEM_ADMIN_SLUG && !(await sysAdmin.isSystemAdmin(req.userId))) return errorResponse(res, "Role not found", 404);
     return successResponse(res, { role });
   } catch (err) {
     next(err);
@@ -167,6 +173,11 @@ const syncRolePermissions = async (req, res, next) => {
 
     const role = await Role.findByPk(roleId);
     if (!role) return errorResponse(res, "Role not found", 404);
+    // Super Admin / System Admin permissions: System Admin only
+    const sysAdmin = require("../utils/systemAdmin");
+    if (sysAdmin.PROTECTED_ROLE_SLUGS.includes(role.slug) && !(await sysAdmin.isSystemAdmin(req.userId))) {
+      return errorResponse(res, "Only the System Admin can change this role.", 403);
+    }
     // if (
     //   role.isSystem &&
     //   role.slug === "super_admin" &&

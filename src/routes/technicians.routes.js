@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const techCtrl = require('../controllers/technicianController');
+const mbc = require('../controllers/materialBudgetController');
 const { authenticate, authorize } = require('../middleware/auth');
 const { PERMISSIONS: P } = require('../config/permissions');
 
@@ -19,5 +20,6 @@ router.get(   '/:technicianId',          authorize(P.PROJECT_VIEW),   techCtrl.g
 router.put(   '/:technicianId',          authorize(P.PROJECT_UPDATE), techCtrl.updateTechnician);
 router.delete('/:technicianId',          authorize(P.PROJECT_DELETE), techCtrl.deleteTechnician);
 router.get(   '/:technicianId/receipts', authorize(P.PROJECT_VIEW),   techCtrl.getTechnicianReceipts);
+router.get(   '/:technicianId/payments', authorize(P.PAYMENT_VIEW),   mbc.getTechnicianPayments);
 
 module.exports = router;
