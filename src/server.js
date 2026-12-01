@@ -99,7 +99,9 @@ const limiter = rateLimit({
   windowMs: parseInt(process.env.RATE_LIMIT_WINDOW_MS) || 900000,
   // max: parseInt(process.env.RATE_LIMIT_MAX) || 100,
 
-  max: process.env.NODE_ENV === "production" ? (parseInt(process.env.RATE_LIMIT_MAX) || 100) : 1000, // 1000 for development
+  // The admin polls notifications every 20 s and loads several endpoints per
+  // page, and a whole office often shares one IP — 100 was hit within minutes.
+  max: process.env.NODE_ENV === "production" ? (parseInt(process.env.RATE_LIMIT_MAX) || 3000) : 1000, // 1000 for development
   skip: (req) => process.env.NODE_ENV === "development", // skip rate limiting in development
   standardHeaders: true,
   legacyHeaders: false,
